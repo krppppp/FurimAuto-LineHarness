@@ -1,11 +1,11 @@
 import { Hono } from 'hono';
 import { requireRole } from '../middleware/role-guard.js';
-import { annualDailyReport, annualPendingApply, applyAnnualCoupon, chargeAnnualPrepay, createAnnualCheckout, ensureAnnualCoupon, reconcileAnnualPrepay } from '../furim/annual-prepay.js';
+import { annualDailyReport, annualPendingApply, applyAnnualCoupon, chargeAnnualPrepay, createAnnualCheckout, ensureAnnualCoupon, reconcileAnnualPrepay, type SpecialCheckout } from '../furim/annual-prepay.js';
 import type { Env } from '../index.js';
 
 /**
  * 年払いプランの管理 API（TB-3929・runbook TB-3925 の 7 章）。認証は authMiddleware（スタッフ）・書き込みは owner/admin。
- * - POST /api/furim/annual-prepay/checkout { lineUserId, subscriptionId?, dryRun? } … 年払いの Checkout を発行して URL を返す（請求は変えない）。dryRun は金額と期限だけ返し何も書かない
+ * - POST /api/furim/annual-prepay/checkout { lineUserId, subscriptionId?, dryRun?, special?: { priceMonths, deadline, note? } } … 年払いの Checkout を発行して URL を返す（請求は変えない）。dryRun は金額と期限だけ返し何も書かない
  * - POST /api/furim/annual-prepay/apply { lineUserId, paymentIntentId }   … 入金を確かめて年払いクーポンを足す（会員の請求の変更・くろさんの確認カードの後）
  * - POST /api/furim/annual-prepay/charge { lineUserId, expectedAnnual?, subscriptionId?, dryRun? } … 登録済みのカードで決済し、成功したらクーポン付与まで（TB-3963）。dryRun は金額の案内だけ
  * - GET  /api/furim/annual-prepay/report?date=YYYY-MM-DD … その日（JST）の申込の一覧＋入金あり・付与まだ（日付を問わない pending）
@@ -15,10 +15,12 @@ import type { Env } from '../index.js';
 const furimAnnualPrepay = new Hono<Env>();
 
 furimAnnualPrepay.post('/api/furim/annual-prepay/checkout', requireRole('owner', 'admin'), async (c) => {
-  const body = await c.req.json<{ lineUserId?: string; subscriptionId?: string; dryRun?: boolean }>().catch(() => ({}) as { lineUserId?: string; subscriptionId?: string; dryRun?: boolean });
+  type Body = { lineUserId?: string; subscriptionId?: string; dryRun?: boolean; special?: SpecialCheckout };
+  const body = await c.req.json<Body>().catch(() => ({}) as Body);
   if (!body.lineUserId) return c.json({ success: false, error: 'lineUserId required' }, 400);
+  if (body.special && (typeof body.special.priceMonths !== 'number' || typeof body.special.deadline !== 'string')) return c.json({ success: false, error: 'special.priceMonths and special.deadline required' }, 400);
   try {
-    const r = await createAnnualCheckout(c.env.DB, c.env, { lineUserId: body.lineUserId, subscriptionId: body.subscriptionId, createdBy: c.get('staff')?.name, dryRun: body.dryRun === true });
+    const r = await createAnnualCheckout(c.env.DB, c.env, { lineUserId: body.lineUserId, subscriptionId: body.subscriptionId, createdBy: c.get('staff')?.name, dryRun: body.dryRun === true, special: body.special });
     if (!r.ok) return c.json({ success: false, reason: r.reason, error: r.message }, 409);
     return c.json({ success: true, ...r });
   } catch (e) {

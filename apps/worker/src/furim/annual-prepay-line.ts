@@ -131,6 +131,7 @@ const text = (s: string) => ({ type: 'text', text: s }) as Message;
 /** 「年払い」への返事 */
 export function annualQuoteMessages(r: QuoteResult): Message[] {
   if (r.ok) return [buildAnnualQuoteFlex(r)];
+  if (r.checkoutUrl) return [text(`年払いのお支払いは、下のリンクからお願いします。\n${r.checkoutUrl}`)];
   if (DONE_REASONS.includes(r.reason)) return [text(DONE)];
   if (NOT_TARGET_REASONS.includes(r.reason)) return [text('年払いは、月額プランをご契約中の方が対象です。\nご不明な点は、このLINEでお聞きください。')];
   return [text(`年払いのご希望を受け付けました。\n${CONTACT}`)];
@@ -149,7 +150,7 @@ export function annualConfirmMessages(r: ChargeResult): Message[] {
   if (r.checkoutUrl) {
     const why = r.reason === 'authentication_required'
       ? 'カード会社の本人確認が必要なため、ご登録のカードでのお支払いが完了しませんでした。'
-      : r.reason === 'no_payment_method'
+      : r.reason === 'no_payment_method' || r.reason === 'special_checkout_open'
         ? 'お申込みありがとうございます。'
         : 'ご登録のカードでお支払いができませんでした。';
     return [text(`${why}\n下のリンクからお支払いいただけます。\n${r.checkoutUrl}`)];

@@ -409,6 +409,51 @@ describe('POST checkout の流れ', () => {
     mockStripe({ sub: sub({ customer: 'cus_other' }) });
     expect(await createAnnualCheckout(db, env, { lineUserId: 'U1', nowMs: NOW })).toMatchObject({ ok: false, reason: 'customer_mismatch' });
   });
+
+  describe('締切後の特別対応（special）', () => {
+    const special = { priceMonths: 10, deadline: '2026-11-29T23:59:59+09:00', note: 'TB-4382' };
+    const at = Date.parse('2026-11-29T10:00:00+09:00');
+
+    it('返信が締切後でも ×10 で出す。期限は min(24 時間, deadline)・台帳と metadata は決算セールと同じ', async () => {
+      const { db, sqlite, rows } = setup();
+      sqlite.prepare("INSERT INTO messages_log VALUES ('m1', 'f1', 'incoming', 'text', '年払い', '2026-11-29T07:10:00.000+09:00')").run();
+      const calls = mockStripe({ sub: sub() });
+      const r = await createAnnualCheckout(db, env, { lineUserId: 'U1', nowMs: at, special, createdBy: 'staff' });
+      expect(r).toMatchObject({ ok: true, reused: false, kind: 'sale', priceMonths: 10, annual: 89800, amountTotal: 98780, expiresAt: '2026-11-29T23:59:59.000+09:00' });
+      const cs = calls.find((c) => c.path === 'checkout/sessions')!;
+      expect(cs.params.get('expires_at')).toBe(String(Date.parse(special.deadline) / 1000));
+      expect(cs.params.get('metadata[priceMonths]')).toBe('10');
+      expect(cs.params.get('payment_intent_data[metadata][purchaseType]')).toBe('annual_prepay');
+      expect(cs.params.get('custom_text[submit][message]')).toMatch(/12か月分を10か月分/);
+      expect(rows()[0]).toMatchObject({ price_months: 10, annual_excl_tax: 89800, created_by: 'special:TB-4382:staff', reply_at: '2026-11-29T07:10:00.000+09:00' });
+    });
+
+    it('deadline が 24 時間より先なら 24 時間。30 分を切ったら出さない。dryRun は何も書かない', async () => {
+      const { db, rows } = setup();
+      const calls = mockStripe({ sub: sub() });
+      const d = await createAnnualCheckout(db, env, { lineUserId: 'U1', nowMs: at, special: { ...special, deadline: '2026-12-05T00:00:00+09:00' }, dryRun: true });
+      expect(d).toMatchObject({ ok: true, dryRun: true, priceMonths: 10, annual: 89800, expiresAt: '2026-11-30T10:00:00.000+09:00' });
+      expect(await createAnnualCheckout(db, env, { lineUserId: 'U1', nowMs: Date.parse('2026-11-29T23:30:00+09:00'), special })).toMatchObject({ ok: false, reason: 'deadline_passed' });
+      expect(await createAnnualCheckout(db, env, { lineUserId: 'U1', nowMs: at, special: { ...special, priceMonths: 3 } })).toMatchObject({ ok: false, reason: 'bad_special' });
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      expect(rows()).toHaveLength(0);
+    });
+
+    it('特別対応の Checkout が期限内なら、ボタンの案内・決済は止めてそのリンクを返す（×11 で引き落とさない・リンクを失効させない）', async () => {
+      const { db, sqlite } = setup();
+      sqlite.prepare("INSERT INTO messages_log VALUES ('m1', 'f1', 'incoming', 'text', '年払い', '2026-11-29T07:10:00.000+09:00')").run();
+      const calls = mockStripe({ sub: sub({ default_payment_method: 'pm_sub' }), piCreate: () => { throw new Error('must not charge'); } });
+      const co = (await createAnnualCheckout(db, env, { lineUserId: 'U1', nowMs: at, special })) as { url: string };
+      const q = await quoteAnnualCharge(db, env, { lineUserId: 'U1', nowMs: at + 60_000 });
+      expect(q).toMatchObject({ ok: false, reason: 'special_checkout_open', checkoutUrl: co.url });
+      const r = await chargeAnnualPrepay(db, env, { lineUserId: 'U1', expectedAnnual: 98780, nowMs: at + 60_000 });
+      expect(r).toMatchObject({ ok: false, reason: 'special_checkout_open', checkoutUrl: co.url, customerAction: 'open_checkout' });
+      expect(calls.some((c) => c.path === 'payment_intents' || c.path.endsWith('/expire'))).toBe(false);
+      // 期限が過ぎたら元どおり
+      const q2 = await quoteAnnualCharge(db, env, { lineUserId: 'U1', nowMs: Date.parse('2026-11-30T00:00:00+09:00') });
+      expect(q2).toMatchObject({ ok: true, priceMonths: 11 });
+    });
+  });
 });
 
 describe('POST apply の流れ', () => {

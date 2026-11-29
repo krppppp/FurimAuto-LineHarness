@@ -373,7 +373,16 @@ type PrepayRow = {
   pay_mode?: string | null;
   charge_key?: string | null;
   charge_status?: string | null;
+  created_by?: string | null;
 };
+
+// 締切後の特別対応（TB-4383）の Checkout の印。台帳の created_by の頭に付ける
+export const SPECIAL_CREATED_BY_PREFIX = 'special:';
+export type SpecialCheckout = { priceMonths: number; deadline: string; note?: string };
+
+export function openSpecialCheckout<T extends { created_by?: string | null; expires_at: string | null; checkout_url: string | null; paid_at: string | null }>(rows: T[], nowMs: number): T | undefined {
+  return rows.find((r) => r.created_by?.startsWith(SPECIAL_CREATED_BY_PREFIX) && !r.paid_at && r.checkout_url && r.expires_at && Date.parse(r.expires_at) > nowMs);
+}
 
 export type CheckoutResult =
   | { ok: true; reused: boolean; url: string; annualPrepayId: string; kind: 'sale' | 'standard'; priceMonths: number; replyAt: string | null; monthly: number; annual: number; amountTotal: number | null; expiresAt: string; subscriptionId: string; periodStart: string }
@@ -384,7 +393,7 @@ export type CheckoutResult =
 export async function createAnnualCheckout(
   db: D1Database,
   env: AnnualPrepayEnv,
-  input: { lineUserId: string; subscriptionId?: string; createdBy?: string; nowMs?: number; dryRun?: boolean; quoted?: { kind: 'sale' | 'standard'; priceMonths: number; annual: number } },
+  input: { lineUserId: string; subscriptionId?: string; createdBy?: string; nowMs?: number; dryRun?: boolean; quoted?: { kind: 'sale' | 'standard'; priceMonths: number; annual: number }; special?: SpecialCheckout },
 ): Promise<CheckoutResult> {
   const secretKey = env.STRIPE_SECRET_KEY;
   if (!secretKey) throw new Error('STRIPE_SECRET_KEY not configured');
@@ -392,7 +401,18 @@ export async function createAnnualCheckout(
   const replyAt = await firstAnnualReplyAt(db, input.lineUserId);
   const saleCheckoutDeadlineIso = env.FURIM_ANNUAL_PREPAY_DEADLINE || DEFAULT_ANNUAL_DEADLINE;
   // ボタンの決済の代わり（TB-4346）: 案内した月数のまま出す。締切まで 30 分を切っていても ×10 は Stripe の下限の 31 分後まで払える
-  const pricing: AnnualPricing = input.quoted
+  let special: AnnualPricing | null = null;
+  if (input.special) {
+    const pm = input.special.priceMonths;
+    if (pm !== SALE_PRICE_MONTHS && pm !== STANDARD_PRICE_MONTHS) return { ok: false, reason: 'bad_special', message: `priceMonths は ${SALE_PRICE_MONTHS} か ${STANDARD_PRICE_MONTHS}` };
+    if (!Number.isFinite(Date.parse(input.special.deadline))) return { ok: false, reason: 'bad_special', message: `deadline が読めません: ${input.special.deadline}` };
+    const exp = checkoutExpiresAt(nowMs, input.special.deadline);
+    if (!exp) return { ok: false, reason: 'deadline_passed', message: `特別対応の締切（${input.special.deadline}）まで 30 分を切っています` };
+    special = { kind: pm === SALE_PRICE_MONTHS ? 'sale' : 'standard', priceMonths: pm, expiresAt: exp, replyAt };
+  }
+  const pricing: AnnualPricing = special
+    ? special
+    : input.quoted
     ? {
         kind: input.quoted.kind, priceMonths: input.quoted.priceMonths, replyAt,
         expiresAt: input.quoted.kind === 'sale'
@@ -455,6 +475,7 @@ export async function createAnnualCheckout(
   }
 
   const annualPrepayId = `ap_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+  const createdBy = input.special ? `${SPECIAL_CREATED_BY_PREFIX}${input.special.note ?? ''}:${input.createdBy ?? ''}` : input.createdBy;
   const taxRateId = await resolveTaxRate(env, secretKey);
   const params = buildCheckoutParams({
     annualPrepayId, customerId, subscriptionId: sub.id, lineUserId: input.lineUserId,
@@ -468,7 +489,7 @@ export async function createAnnualCheckout(
          checkout_session_id, checkout_url, expires_at, created_at, created_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(annualPrepayId, input.lineUserId, customerId, sub.id, quote.monthly, quote.annual, priceMonths, pricing.replyAt, session.amount_total ?? null, session.id, session.url, expiresIso, jstNow(), input.createdBy ?? null)
+    .bind(annualPrepayId, input.lineUserId, customerId, sub.id, quote.monthly, quote.annual, priceMonths, pricing.replyAt, session.amount_total ?? null, session.id, session.url, expiresIso, jstNow(), createdBy ?? null)
     .run();
   return {
     ok: true, reused: false, url: session.url, annualPrepayId, kind: pricing.kind, priceMonths, replyAt: pricing.replyAt, monthly: quote.monthly, annual: quote.annual,
@@ -652,7 +673,7 @@ export type AnnualQuote = {
   subscriptionId: string;
 };
 
-export type QuoteResult = ({ ok: true; payWith: 'card' | 'checkout' } & AnnualQuote) | { ok: false; reason: string; message: string; customerAction: CustomerAction };
+export type QuoteResult = ({ ok: true; payWith: 'card' | 'checkout' } & AnnualQuote) | { ok: false; reason: string; message: string; customerAction: CustomerAction; checkoutUrl?: string };
 
 export type ChargeResult =
   | ({ ok: true; status: 'succeeded' | 'paid_apply_pending'; charged: true; applied: boolean; alreadyCharged: false; annualPrepayId: string; paymentIntentId: string; message?: string } & AnnualQuote)
@@ -719,6 +740,9 @@ async function prepareCharge(
   if (q.otherDiscounts.length > 0) return fail('once_pending', `forever 以外の割引が残っています（${q.otherDiscounts.join(',')}）`);
   const rows = (await db.prepare('SELECT * FROM furim_annual_prepay WHERE subscription_id = ? ORDER BY created_at DESC').bind(sub.id).all<PrepayRow>()).results ?? [];
   if (rows.some((r) => r.paid_at)) return fail('already_paid', 'この定期契約の年払いはお支払い済みです');
+  // 特別対応の Checkout が期限内なら、ボタンの決済（別の額）で潰さない。そのリンクを返す（TB-4383）
+  const sp = openSpecialCheckout(rows, input.nowMs);
+  if (sp) return fail('special_checkout_open', `特別対応の Checkout（${sp.id}）が期限内です`, { checkoutUrl: sp.checkout_url! });
   const customer = (await stripe(secretKey, `customers/${customerId}`)) as { invoice_settings?: { default_payment_method?: string | null }; default_source?: string | null };
   const pe = periodEnd(sub);
   const tax = taxOf(q.annual);
