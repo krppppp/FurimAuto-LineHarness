@@ -43,7 +43,7 @@ describe('annualQuoteMessages', () => {
     expect(all).toContain('98,780円');
     expect(all).toContain('2026年12月5日（土）');
     expect(all).toContain('2027年12月4日（土）');
-    expect(all).toContain('2026年11月27日（金）19:00まで');
+    expect(all).toContain('2026年11月30日（月）19:00まで');
     expect(all.replace(/\n/g, '')).toContain('お申込み後の途中解約・返金は原則できません。');
     expect(all.replace(/\n/g, '')).toContain('例外は、お申込みから1か月以内に、お客様がご利用中のサービスのWEBサイトの構成が変わり、当ツールで改修を行っても自動化処理ができなくなった場合だけです。このときは、お支払い額から使った1か月分を引いてお返しします。');
     expect(all).toContain(REFUND_EXCEPTION);
@@ -57,7 +57,7 @@ describe('annualQuoteMessages', () => {
     const [m] = annualQuoteMessages({ ...quote, kind: 'standard', priceMonths: 11, annual: 98780 }) as unknown as [{ contents: unknown }];
     const all = texts(m.contents).join('\n');
     expect(all).toContain('月額の11か月分');
-    expect(all).not.toContain('2026年11月27日');
+    expect(all).not.toContain('2026年11月30日');
   });
 
   it('止まっている会員は金額を出さず担当から連絡', () => {

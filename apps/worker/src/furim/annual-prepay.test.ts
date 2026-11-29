@@ -131,9 +131,9 @@ describe('Checkout の期限', () => {
 });
 
 describe('×10（決算セール）と ×11（常設）の分かれ目', () => {
-  const dl = { saleReplyDeadlineIso: '2026-11-27T19:00:00+09:00', saleCheckoutDeadlineIso: DEFAULT_ANNUAL_DEADLINE };
-  it('お支払いの期限の既定は返信と同じ 11/27 19:00 JST', () => {
-    expect(DEFAULT_ANNUAL_DEADLINE).toBe('2026-11-27T19:00:00+09:00');
+  const dl = { saleReplyDeadlineIso: '2026-11-27T19:00:00+09:00', saleCheckoutDeadlineIso: '2026-11-27T19:00:00+09:00' };
+  it('お支払いの期限の既定は 11/30 19:00 JST（TB-4530 で延長）', () => {
+    expect(DEFAULT_ANNUAL_DEADLINE).toBe('2026-11-30T19:00:00+09:00');
   });
   it('「年払い」の返信が 11/27 19:00 より前なら ×10。期限は 24 時間かつ 11/27 19:00 まで', () => {
     const now = Date.parse('2026-11-21T10:00:00+09:00');
@@ -293,7 +293,7 @@ function mockStripe(state: { sub: AnnualSub; pi?: Record<string, unknown>; openI
   return calls;
 }
 
-const env = { STRIPE_SECRET_KEY: 'sk_test_x', LINE_CHANNEL_ACCESS_TOKEN: 'tok', WORKER_PUBLIC_URL: 'https://w' };
+const env = { STRIPE_SECRET_KEY: 'sk_test_x', LINE_CHANNEL_ACCESS_TOKEN: 'tok', WORKER_PUBLIC_URL: 'https://w', FURIM_ANNUAL_PREPAY_DEADLINE: '2026-11-27T19:00:00+09:00', FURIM_ANNUAL_SALE_REPLY_DEADLINE: '2026-11-27T19:00:00+09:00' };
 
 beforeEach(() => {
   vi.clearAllMocks();

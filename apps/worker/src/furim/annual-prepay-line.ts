@@ -11,7 +11,7 @@ export const ANNUAL_KEYWORD = '年払い';
 export const ANNUAL_CONFIRM_POSTBACK = 'annual_prepay=confirm';
 export const ANNUAL_CONFIRM_LABEL = 'この内容で申し込む';
 export const ANNUAL_AGREED_TAG = '年払い同意';
-export const ANNUAL_DEADLINE_LABEL = '2026年11月27日（金）19:00まで';
+export const ANNUAL_DEADLINE_LABEL = '2026年11月30日（月）19:00まで';
 
 export const REFUND_EXCEPTION =
   '例外は、お申込みから1か月以内に、\nお客様がご利用中のサービスの\nWEBサイトの構成が変わり、\n当ツールで改修を行っても\n自動化処理ができなくなった\n場合だけです。\nこのときは、お支払い額から\n使った1か月分を引いてお返しします。';

@@ -10,9 +10,9 @@ import { notifyStaff } from './staff-notify.js';
 import type { PushEnv } from '../services/push-notify.js';
 
 export const DEFAULT_ANNUAL_COUPON_ID = 'annual-prepay-12m';
-// 決算セール（TB-3951・TB-3956）: 「年払い」の返信が 11/27（金）19:00 JST より前なら月額 × 10。お支払いも同じ 11/27 19:00 まで（Checkout の期限はこれを超えない）
-export const DEFAULT_SALE_REPLY_DEADLINE = '2026-11-27T19:00:00+09:00';
-export const DEFAULT_ANNUAL_DEADLINE = '2026-11-27T19:00:00+09:00';
+// 決算セール（TB-3951・TB-3956・TB-4530 で 11/30 に延長）: 「年払い」の返信が 11/30（月）19:00 JST より前なら月額 × 10。お支払いも同じ 11/30 19:00 まで（Checkout の期限はこれを超えない）
+export const DEFAULT_SALE_REPLY_DEADLINE = '2026-11-30T19:00:00+09:00';
+export const DEFAULT_ANNUAL_DEADLINE = '2026-11-30T19:00:00+09:00';
 export const ANNUAL_MONTHS = 12;
 export const SALE_PRICE_MONTHS = 10;
 export const STANDARD_PRICE_MONTHS = 11;
