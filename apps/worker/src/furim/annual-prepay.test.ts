@@ -484,6 +484,34 @@ describe('POST apply の流れ', () => {
     expect(rows()[0].applied_at).toBeTruthy();
   });
 
+  it('Checkout の入金の webhook でクーポン付与と完了の返事まで行う（TB-4536）。再送では何もしない', async () => {
+    const { db, rows, sqlite, state } = await paid();
+    for (const col of ['broadcast_id', 'scenario_step_id', 'delivery_type', 'source']) sqlite.exec(`ALTER TABLE messages_log ADD COLUMN ${col} TEXT`);
+    const input = { eventId: 'evt_c', paymentIntentId: 'pi_1', amount: 98780, customer: 'cus_1', metadata: state.pi!.metadata as Record<string, string> };
+    expect(await recordAnnualPayment(db, env, input)).toEqual({ recorded: true });
+    expect(rows()[0].applied_at).toBeTruthy();
+    expect(rows()[0]).toMatchObject({ discount_id: 'di_annual-prepay-12m', first_free_renewal_at: '2026-12-05T10:00:00.000+09:00' });
+    const toUser = pushMessage.mock.calls.find((c) => c[0] === 'U1')!;
+    expect(toUser[1][0].text).toBe(
+      'お申込みありがとうございます。\nご登録のカードでお支払いが完了しました。\n\nお支払い額: 98,780円（税込）\nご利用期間: 2026年12月5日（土）〜2027年12月4日（土）\n\n期間中の月々のお支払いはありません。\nキーコードは今までどおり毎月自動で延びます。',
+    );
+    expect(sqlite.prepare("SELECT COUNT(*) n FROM messages_log WHERE friend_id = 'f1' AND direction = 'outgoing'").get()).toMatchObject({ n: 1 });
+    const staff = pushMessage.mock.calls.filter((c) => c[0] !== 'U1');
+    expect(JSON.stringify(staff)).toContain('完了の返事まで済み');
+    const n = pushMessage.mock.calls.length;
+    expect(await recordAnnualPayment(db, env, input)).toEqual({ recorded: false });
+    expect(pushMessage.mock.calls.length).toBe(n);
+  });
+
+  it('Checkout の入金で付与できなければ完了の返事は出さず、スタッフに要確認で知らせる', async () => {
+    const { db, rows, state } = await paid();
+    state.upcoming = 9878;
+    await recordAnnualPayment(db, env, { eventId: 'evt_c', paymentIntentId: 'pi_1', amount: 98780, customer: 'cus_1', metadata: state.pi!.metadata as Record<string, string> });
+    expect(rows()[0].applied_at).toBeNull();
+    expect(pushMessage.mock.calls.some((c) => c[0] === 'U1')).toBe(false);
+    expect(JSON.stringify(pushMessage.mock.calls)).toContain('【要確認】クーポンの付与が済んでいません');
+  });
+
   it('同じ PaymentIntent で 2 回目を呼んでも付けない（Stripe に書き込まない）', async () => {
     const { db, calls } = await paid();
     await applyAnnualCoupon(db, env, { lineUserId: 'U1', paymentIntentId: 'pi_1' });

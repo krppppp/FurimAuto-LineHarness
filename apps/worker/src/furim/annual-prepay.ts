@@ -604,22 +604,65 @@ export async function recordAnnualPayment(
     recorded = (ins.meta?.changes ?? 0) > 0;
   }
   // ボタンでの決済（TB-3963）は chargeAnnualPrepay が付与と知らせまで行う。ここでは記録だけ
+  // Checkout（リンク）での入金は、ここでクーポン付与と完了の返事まで行う（TB-4536）。付与できなければスタッフに知らせて人が apply
   if (recorded && m.payMode !== 'one_click') {
     const friend = m.lineUserId
-      ? await db.prepare('SELECT display_name FROM friends WHERE line_user_id = ?').bind(m.lineUserId).first<{ display_name: string | null }>()
+      ? await db.prepare('SELECT id, display_name FROM friends WHERE line_user_id = ?').bind(m.lineUserId).first<{ id: string; display_name: string | null }>()
       : null;
+    const line = env.LINE_CHANNEL_ACCESS_TOKEN ? new LineClient(env.LINE_CHANNEL_ACCESS_TOKEN) : null;
+    let applied: ApplyResult;
+    try {
+      applied = m.lineUserId ? await applyAnnualCoupon(db, env, { lineUserId: m.lineUserId, paymentIntentId: input.paymentIntentId }) : { ok: false, reason: 'no_line_user', message: 'metadata に lineUserId がありません' };
+    } catch (e) {
+      applied = { ok: false, reason: 'apply_error', message: String(e).slice(0, 300) };
+    }
+    let replied = false;
+    if (applied.ok && !applied.alreadyApplied && applied.firstFreeRenewalAt && line && friend) {
+      const startSec = Math.floor(Date.parse(applied.firstFreeRenewalAt) / 1000);
+      const day = (sec: number) => formatJstIso(sec * 1000).slice(0, 10).replace(/-/g, '/');
+      const { annualConfirmMessages } = await import('./annual-prepay-line.js');
+      const messages = annualConfirmMessages({
+        ok: true, status: 'succeeded', charged: true, applied: true, alreadyCharged: false, annualPrepayId: id, paymentIntentId: input.paymentIntentId,
+        kind: m.priceMonths === String(STANDARD_PRICE_MONTHS) ? 'standard' : 'sale', priceMonths: Number(m.priceMonths) || SALE_PRICE_MONTHS,
+        monthly: Number(m.monthlyExclTax ?? 0), annual: Number(m.annualExclTax ?? 0), tax: input.amount - Number(m.annualExclTax ?? 0), total: input.amount,
+        periodStart: day(startSec), periodLastDay: day(addMonths(startSec, ANNUAL_MONTHS) - 24 * 3600),
+        startAt: applied.firstFreeRenewalAt, endAt: formatJstIso((addMonths(startSec, ANNUAL_MONTHS) - 24 * 3600) * 1000), subscriptionId: applied.subscriptionId,
+      });
+      try {
+        await line.pushMessage(m.lineUserId, messages);
+        replied = true;
+        const { messageToLogPayload } = await import('../services/step-delivery.js');
+        for (const msg of messages) {
+          const p = messageToLogPayload(msg);
+          await db
+            .prepare(
+              `INSERT INTO messages_log (id, friend_id, direction, message_type, content, broadcast_id, scenario_step_id, delivery_type, source, created_at)
+               VALUES (?, ?, 'outgoing', ?, ?, NULL, NULL, 'push', 'auto_reply', ?)`,
+            )
+            .bind(crypto.randomUUID(), friend.id, p.messageType, p.content, jstNow())
+            .run();
+        }
+      } catch (e) {
+        console.error('[annual-prepay/record] completion push failed', m.lineUserId, e);
+      }
+    }
+    const status = !applied.ok
+      ? `【要確認】クーポンの付与が済んでいません（${applied.reason}: ${applied.message}${applied.problems?.length ? ` / ${applied.problems.join(' / ')}` : ''}）。人が apply と完了の返事を行う`
+      : replied
+        ? 'クーポン付与・次回 0 円の確認・完了の返事まで済み'
+        : `クーポン付与・次回 0 円の確認まで済み。【要確認】完了の返事は送れていません${applied.alreadyApplied ? '（付与済みだった）' : ''}`;
     const body = [
       `${friend?.display_name ?? '(名前不明)'}　${input.amount.toLocaleString('ja-JP')}円（税込）`,
       `月額 ${Number(m.monthlyExclTax ?? 0).toLocaleString('ja-JP')}円 → 年払い ${Number(m.annualExclTax ?? 0).toLocaleString('ja-JP')}円（税抜・月額×${m.priceMonths ?? SALE_PRICE_MONTHS}${m.priceMonths === String(STANDARD_PRICE_MONTHS) ? ' 常設' : ' 決算セール'}）`,
       `line: ${m.lineUserId ?? ''}`,
       `sub: ${m.subscriptionId ?? ''}`,
       `pi: ${input.paymentIntentId}`,
-      'クーポンはまだ付けていません（くろさんの確認カードの後に apply）',
+      status,
     ].join('\n');
-    await notifyStaff(db, env.LINE_CHANNEL_ACCESS_TOKEN ? new LineClient(env.LINE_CHANNEL_ACCESS_TOKEN) : null, env, {
-      title: '年払いの入金がありました',
+    await notifyStaff(db, line, env, {
+      title: '年払いの入金がありました（Checkout）',
       body,
-      lineText: `💴 年払いの入金がありました\n${body}`,
+      lineText: `💴 年払いの入金がありました（Checkout）\n${body}`,
     }, 'annual-prepay');
   }
   return { recorded };
