@@ -57,6 +57,7 @@ export type TrialCampaignResult =
 /**
  * 無料お試し1週間<YYYYMMDD>: GAS setKeyCodeExpiry の移植。
  * - expiryDate（YYYYMMDD）より後にサブスク登録日時がある人は対象外（既にご登録済み）
+ * - 日付の無いキーワード・一度キャンペーンで体験した人（trial_campaign_at あり）は対象外。日付を書き換えて送っても付き直さない（TB-3325）
  * - 継続中の有料会員は対象外（trial-promo.grantTrialPromo と同じ判定。キーコード刷新・終了日時の上書きが不利益）
  * - 登録日時=今・終了日時=7 日後（2026-08-27 くろさん決定で 7→14 日にしたが、2026-09-30 くろさん決定で 7 日に戻した・TB-871）
  * - キーコードは接頭語 2weektrial_ ならそのまま（同一プランの更新は不変）。違えば試用キーコードを発行し端末判定をクリアする
@@ -74,11 +75,16 @@ export async function applyTrialCampaign(
   const planName = (customer.plan_label ?? '').trim();
   const isCancelled = !planName || planName.startsWith(CANCELLED_PLAN_NAME);
   if (!isCancelled && (parseJstDateTime(customer.subscription_end_at) ?? 0) > nowMs) return { success: false, reason: 'paid', message: '有料会員は対象外です' };
-  if (expiryDate && /^\d{8}$/.test(expiryDate)) {
-    const limit = Date.parse(`${expiryDate.slice(0, 4)}-${expiryDate.slice(4, 6)}-${expiryDate.slice(6, 8)}T00:00:00+09:00`);
-    const registered = parseJstDateTime(customer.subscription_start_at);
-    if (registered != null && registered > limit) return { success: false, message: '既にご登録済みの方のみ対象となります' };
-  }
+  if (!expiryDate || !/^\d{8}$/.test(expiryDate)) return { success: false, message: '日付の無いキーワードは対象外です' };
+  const limit = Date.parse(`${expiryDate.slice(0, 4)}-${expiryDate.slice(4, 6)}-${expiryDate.slice(6, 8)}T00:00:00+09:00`);
+  const registered = parseJstDateTime(customer.subscription_start_at);
+  if (registered != null && registered > limit) return { success: false, message: '既にご登録済みの方のみ対象となります' };
+  if (customer.trial_campaign_at) return { success: false, message: 'キャンペーンの体験は 1 人 1 回です' };
+  const claimed = await db
+    .prepare('UPDATE furim_customers SET trial_campaign_at = ? WHERE line_user_id = ? AND trial_campaign_at IS NULL')
+    .bind(formatJstIso(nowMs), lineUserId)
+    .run();
+  if (!claimed.meta?.changes) return { success: false, message: 'キャンペーンの体験は 1 人 1 回です' };
   const startAt = formatJstDateTime(nowMs);
   const endAt = formatJstDateTime(nowMs + TRIAL_DAYS * 24 * 60 * 60_000);
   const current = (customer.key_code ?? '').trim();
