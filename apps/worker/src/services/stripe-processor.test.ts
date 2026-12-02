@@ -288,6 +288,35 @@ describe('processStripeEvent — invoice_paid の冪等/再処理', () => {
     expect(vi.mocked(fireEvent).mock.calls[0][2].eventData).toMatchObject({ suppressMessages: true });
   });
 
+  test('年払い中の 0 円請求は継続課金メッセージを抑制し、最初の 1 回だけ年払いの案内を送る（TB-4807）', async () => {
+    const { db } = makeDb({ line_user_id: 'U-fail', first_free_renewal_at: '2026-12-02T20:18:14.000+09:00', discount_end_at: '2027-11-27T19:16:32.000+09:00' });
+    vi.mocked(getFriendByLineUserId).mockResolvedValue({ id: 'friend-1' } as never);
+
+    await processStripeEvent(db, env, {
+      id: 'evt_ip_annual',
+      type: 'invoice.payment_succeeded',
+      data: { object: { id: 'in_annual', customer: 'cus_a', subscription: 'sub_a', billing_reason: 'subscription_cycle', amount_paid: 0, total: 0, created: 1796210294 } as never },
+    });
+
+    expect(vi.mocked(fireEvent).mock.calls[0][2].eventData).toMatchObject({ suppressMessages: true, isAnnualPrepay: true });
+    const push = vi.mocked(LineClient).mock.results.at(-1)!.value.pushMessage;
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push.mock.calls[0][1][0].text).toContain('有効期限は 2027年12月1日（水）までです。');
+  });
+
+  test('年払いでない有料の継続課金は今までどおり抑制しない（TB-4807）', async () => {
+    const { db } = makeDb({ line_user_id: 'U-fail', first_free_renewal_at: '2026-12-02T20:18:14.000+09:00', discount_end_at: '2027-11-27T19:16:32.000+09:00' });
+    vi.mocked(getFriendByLineUserId).mockResolvedValue({ id: 'friend-1' } as never);
+
+    await processStripeEvent(db, env, {
+      id: 'evt_ip_paid',
+      type: 'invoice.payment_succeeded',
+      data: { object: { id: 'in_paid', customer: 'cus_a', subscription: 'sub_a', billing_reason: 'subscription_cycle', amount_paid: 9878, total: 9878, created: 1796210294 } as never },
+    });
+
+    expect(vi.mocked(fireEvent).mock.calls[0][2].eventData).toMatchObject({ suppressMessages: false, isAnnualPrepay: false });
+  });
+
   test('再処理でも未送信なら抑制しない', async () => {
     // first() が null = automation_logs に直近successが無い状態
     const { db } = makeDb(null);

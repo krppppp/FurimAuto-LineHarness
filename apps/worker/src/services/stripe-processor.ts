@@ -431,6 +431,14 @@ export async function processStripeEvent(
     // （done ならスキップ、pending なら同一Retry-Keyで再送＝取りこぼしゼロ×重複ゼロ）。
     // 調査記録: .claude-company/departments/engineering/furim-auto/2026-08-25-missing-invoice-notifications.md
 
+    // 年払い中の 0 円請求（TB-4807）: 通常の継続課金メッセージ・割引告知は出さず、最初の 0 円請求だけ年払い用の案内を送る
+    const { findAnnualRenewal, sendAnnualRenewalNotice } = await import('../furim/annual-renewal.js');
+    const invoiceExtra = obj as { total?: number; created?: number };
+    const annualRenewal = await findAnnualRenewal(db, {
+      subscriptionId, billingReason, amountPaid: obj.amount_paid, total: invoiceExtra.total,
+      createdSec: invoiceExtra.created ?? Math.floor(Date.now() / 1000),
+    });
+
     // automationの各アクションは body.id を冪等キーに event-bus 側で厳密1回だけ実行される。
     // 途中で失敗したら allOk=false が返るので throw し、markStripeEventCompletedを回避 →
     // cron(sweep)が再処理し、未実行アクション(GAS台帳記録等)だけ再送する。
@@ -441,8 +449,9 @@ export async function processStripeEvent(
           stripeCustomerId, lineUserId: resolvedLineUserId, billingReason, isNewSubscription,
           // プラン変更(subscription_update)の差額invoiceでは継続課金メッセージを出さない
           // （変更完了+新キーコードの案内はplan-change.tsが返信済み）。これが唯一の抑制条件で、
-          // 再処理かどうかでは抑制しない（上記コメント参照）
-          suppressMessages: billingReason === 'subscription_update',
+          // 再処理かどうかでは抑制しない（上記コメント参照）。年払い中の 0 円請求も抑制する（TB-4807）
+          suppressMessages: billingReason === 'subscription_update' || annualRenewal !== null,
+          isAnnualPrepay: annualRenewal !== null,
           // isLegacyPlan: 旧プラン一覧ベースのサブスク（automation側のsetKeyCode等はこちらだけ実行）
           source: subMetadata.source ?? '', isLegacyPlan: !isPlanBuilder,
           planName, planAmount, planTier,
@@ -455,6 +464,15 @@ export async function processStripeEvent(
       }, env.LINE_CHANNEL_ACCESS_TOKEN, null, actionEnv);
     if (!invoiceAutomationsOk) {
       throw new Error(`stripe_invoice_paid automations incomplete (event=${body.id}); will retry via cron`);
+    }
+    if (annualRenewal) {
+      try {
+        await sendAnnualRenewalNotice(db, env.LINE_CHANNEL_ACCESS_TOKEN, {
+          renewal: annualRenewal, friendId: resolvedFriend?.id ?? friendId ?? null, eventId: body.id,
+        });
+      } catch (e) {
+        console.error('[stripe/invoice] annual renewal notice failed:', annualRenewal.lineUserId, e);
+      }
     }
 
     console.log(`[stripe/invoice] ${billingReason} customer=${stripeCustomerId} lineUserId=${resolvedLineUserId}`);
