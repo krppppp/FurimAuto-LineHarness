@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { getFriendByLineUserId, jstNow } from '@line-crm/db';
 import type { Context } from 'hono';
 import { loadFurimMaster } from '../furim/feature-flags.js';
+import { fetchItemsGross } from '../furim/subscription-amount.js';
+import type { SubItem } from '../furim/annual-prepay.js';
 import type { Env } from '../index.js';
 
 // 機能マスタ・パッケージマスタ（D1 furim_master・管理画面のマスタ編集）を単一ソースとする
@@ -630,12 +632,11 @@ planBuilder.post('/plan-builder/intent', async (c) => {
       const subObj = existing.sub as {
         id: string;
         current_period_end: number;
-        items: { data: Array<{ price: { unit_amount?: number }; quantity?: number }> };
+        items: { data: SubItem[] };
       };
       const curDiscounts = await getSubDiscounts(c.env.STRIPE_SECRET_KEY, subObj.id);
       const foreverOff = curDiscounts.filter((d) => d.duration === 'forever').reduce((t, d) => t + d.amountOff, 0);
-      const currentTotal =
-        subObj.items.data.reduce((t, i) => t + (i.price.unit_amount ?? 0) * (i.quantity ?? 1), 0) - foreverOff;
+      const currentTotal = (await fetchItemsGross(subObj.items.data, c.env.STRIPE_SECRET_KEY)) - foreverOff;
       const kind = sel.total < currentTotal ? 'downgrade' : 'upgrade';
 
       const newItems = buildItemsFromSelection(sel);
