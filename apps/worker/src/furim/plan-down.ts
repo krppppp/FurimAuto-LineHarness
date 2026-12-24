@@ -90,7 +90,9 @@ function describeFeatures(master: PlanBuilderMaster, keys: Set<string>, whole: S
   return lines;
 }
 
-export function planDownOptions(master: PlanBuilderMaster, cur: Selection, currentTotal: number): PlanDownOption[] {
+/** mainSite: プレミアム（全サイト入り）の人がいちばん使っているサイト。決められなければ null にし、決め打ちのプランは出さない */
+export function planDownOptions(master: PlanBuilderMaster, cur: Selection, currentTotal: number, mainSite: string | null): PlanDownOption[] {
+  if (cur.packages.includes('premium') && !mainSite) return [];
   const pkgOf = (k: string) => master.packages.find((p) => p.package_key === k);
   const raw: Selection[] = [];
   const add = (packages: string[], features: string[]) => raw.push({ packages, features, multiChannelSites: cur.multiChannelSites });
@@ -100,8 +102,7 @@ export function planDownOptions(master: PlanBuilderMaster, cur: Selection, curre
     if (!pkg) return;
     const others = cur.packages.filter((_, j) => j !== i);
     const planType = String(pkg.plan_type);
-    // プレミアムは全サイト入り。いちばん使われているメルカリのプランへ下げる（ほかのサイトはプラン診断で選べる）
-    const site = planType === 'premium' ? 'mercari' : pkg.site;
+    const site = planType === 'premium' ? mainSite : pkg.site;
     for (const p of master.packages) {
       if (p.site === site && (PLAN_RANK[p.plan_type] ?? 99) < (PLAN_RANK[planType] ?? 0)) add([...others, p.package_key], cur.features);
     }
@@ -161,6 +162,36 @@ const csv = (s: string | null | undefined, sep = ',') => String(s ?? '').split(s
 
 function selectionFromMetadata(m: { packages?: string | null; features?: string | null; multiChannelSites?: string | null }): Selection {
   return { packages: csv(m.packages), features: csv(m.features), multiChannelSites: csv(m.multiChannelSites, '/') };
+}
+
+// ── プレミアムの人が使っているサイト ──
+
+const USAGE_DAYS = 30;
+const USAGE_TIMEOUT_MS = 1500;
+
+/** 直近 30 日の自動化の記録で、使った日数がいちばん多いサイト（同じなら回数）。記録なし・同点・プランの無いサイト・読めないときは null */
+export async function mostUsedSite(db: D1Database, lineUserId: string): Promise<string | null> {
+  const since = new Date(Date.parse(jstNow()) - USAGE_DAYS * 86400000 + 9 * 3600000).toISOString().replace('Z', '+09:00');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const rows = await Promise.race([
+      db
+        .prepare(`SELECT service, COUNT(DISTINCT substr(created_at, 1, 10)) AS days, COUNT(*) AS runs FROM furim_execution_logs
+                  WHERE line_user_id = ? AND created_at >= ? AND service IS NOT NULL GROUP BY service ORDER BY days DESC, runs DESC LIMIT 2`)
+        .bind(lineUserId, since)
+        .all<{ service: string; days: number; runs: number }>()
+        .then((r) => r.results),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), USAGE_TIMEOUT_MS); }),
+    ]);
+    const [top, second] = rows;
+    if (!top || (second && second.days === top.days && second.runs === top.runs)) return null;
+    return Object.keys(SITE_LABELS).find((k) => SITE_LABELS[k] === top.service) ?? null;
+  } catch (err) {
+    console.error('[furim] plan-down usage lookup failed:', lineUserId, err);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ── LINE に出す文 ──
@@ -286,8 +317,10 @@ export async function memberPagePlanDownMessage(db: D1Database, env: PlanDownEnv
     .first();
   if (annual) return null;
   const master = await loadPlanBuilderMaster(db);
+  // プレミアムは必ず下げ先がある。使っているサイトは、ボタンを押したときに調べる
+  if (cur.packages.includes('premium')) return planDownEntryMessage();
   const total = resolvePlanSelectionFrom(master, cur).total;
-  if (planDownOptions(master, cur, total).length === 0 && removableFeatures(master, cur).length === 0) return null;
+  if (planDownOptions(master, cur, total, null).length === 0 && removableFeatures(master, cur).length === 0) return null;
   return planDownEntryMessage();
 }
 
@@ -343,17 +376,22 @@ export async function handlePlanDownButton(db: D1Database, lineClient: LineClien
     ? resolvePlanSelectionFrom(master, cur).total
     : sub.items.data.reduce((t, i) => t + (i.price.unit_amount ?? 0) * (i.quantity ?? 1), 0) - comboOff;
   const label = labelOf(master, cur);
-  const options = planDownOptions(master, cur, total);
-  const compare = () => planDownCompareMessage({ label, total, options, removable: removableFeatures(master, cur), planBuilderUrl });
+  const isPremium = cur.packages.includes('premium');
+  const compare = async () => planDownCompareMessage({
+    label, total, options: planDownOptions(master, cur, total, isPremium ? await mostUsedSite(db, lineUserId) : null), removable: removableFeatures(master, cur), planBuilderUrl,
+  });
 
   if (isOpen) {
-    await reply([compare()]);
+    await reply([await compare()]);
     return true;
   }
-  const option = options.find((o) => pickText(o) === incoming);
+  // プレミアムは、見せたあとに「いちばん使うサイト」が入れ替わっても、押したボタンのプランを確認に出す
+  const option = (isPremium ? Object.keys(SITE_LABELS) : [null])
+    .flatMap((site) => planDownOptions(master, cur, total, site))
+    .find((o) => pickText(o) === incoming);
   if (!option) {
     // 古いボタンを押した（プランや料金がそのあと変わった）。今の内容を出し直す
-    await reply([{ type: 'text', text: 'プランか料金が変わったため、今の内容で出し直しました。' }, compare()]);
+    await reply([{ type: 'text', text: 'プランか料金が変わったため、今の内容で出し直しました。' }, await compare()]);
     return true;
   }
 

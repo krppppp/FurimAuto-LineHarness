@@ -8,7 +8,7 @@ vi.mock('@line-crm/db', () => ({
   getFriendByLineUserId: vi.fn(), getAffiliateByFriendId: vi.fn(), createAffiliate: vi.fn(), enrollAffiliateInOffer: vi.fn(),
 }));
 
-const { planDownOptions, removableFeatures, isPlanDownEnabled, isStalePlanDownIntent, itemsSignature, PLAN_DOWN_OPEN_TEXT, pickText } = await import('./plan-down.js');
+const { mostUsedSite, planDownOptions, removableFeatures, isPlanDownEnabled, isStalePlanDownIntent, itemsSignature, PLAN_DOWN_OPEN_TEXT, pickText } = await import('./plan-down.js');
 const { resolvePlanSelectionFrom } = await import('../routes/plan-builder.js');
 const { handleFurimAction } = await import('./actions.js');
 const { handleButtonAction } = await import('./button-actions.js');
@@ -17,7 +17,8 @@ const { handlePlanChangeMessage } = await import('./plan-change.js');
 // 本番 D1 furim_master の 2026-12-24 の写し（価格 ID は置き換え）
 const master = JSON.parse(readFileSync(fileURLToPath(import.meta.url).replace(/plan-down\.test\.ts$/, '__fixtures__/plan-master-20261224.json'), 'utf8'));
 const sel = (packages: string[], features: string[] = [], multiChannelSites: string[] = []) => ({ packages, features, multiChannelSites });
-const optionsOf = (s: ReturnType<typeof sel>) => planDownOptions(master, s, resolvePlanSelectionFrom(master, s).total);
+const optionsOf = (s: ReturnType<typeof sel>, mainSite: string | null = null) => planDownOptions(master, s, resolvePlanSelectionFrom(master, s).total, mainSite);
+const siteOf = (k: string) => master.packages.find((p: { package_key: string }) => p.package_key === k).site;
 const brief = (s: ReturnType<typeof sel>) => optionsOf(s).map((o) => [o.label, o.total]);
 
 describe('下げ先の計算', () => {
@@ -41,14 +42,44 @@ describe('下げ先の計算', () => {
     for (const o of all) expect(o.total).toBe(resolvePlanSelectionFrom(master, o).total);
     expect(all[all.length - 1]).toMatchObject({ label: 'ヤフフリ 半自動化プラン', total: 4480 });
   });
-  it('プレミアム → メルカリのプラン。チケット 200 枚が無くなることも出す', () => {
-    const o = optionsOf(sel(['premium']));
+  it('プレミアム → いちばん使っているサイトのプラン。チケット 200 枚が無くなることも出す', () => {
+    const o = optionsOf(sel(['premium']), 'mercari');
     expect(o.map((x) => x.total)).toEqual([8980, 5980, 3980]);
     expect(o[0].lost.join()).toContain('コピー出品チケット 200 枚');
   });
+  it.each([
+    ['yahooFlea', [['ヤフフリ 全自動化プラン', 7980], ['ヤフフリ 半自動化プラン', 4480]]],
+    ['rakuma', [['ラクマ 全自動化プラン', 7980], ['ラクマ 半自動化プラン', 4980], ['ラクマ 基本プラン', 2980]]],
+    ['mercariShops', [['メルカリShops 基本プラン', 2980]]],
+    [null, []],
+  ])('プレミアムで %s を主に使う人', (site, want) => {
+    expect(optionsOf(sel(['premium']), site).map((o) => [o.label, o.total])).toEqual(want);
+    expect(optionsOf(sel(['premium'], ['AutoMultiChannel'], ['ラクマ', 'ヤフフリ']), site).every((o) => o.packages.every((k) => k === 'premium' || siteOf(k) === site))).toBe(true);
+  });
+  it.each([
+    ['yf_full', [['ヤフフリ 半自動化プラン', 4480]]],
+    ['yf_semi', [['ヤフフリ 値段変更のみ', 1980]]],
+    ['r_full', [['ラクマ 半自動化プラン', 4980], ['ラクマ 基本プラン', 2980]]],
+    ['r_semi', [['ラクマ 基本プラン', 2980], ['ラクマ 値段変更のみ', 1980]]],
+    ['r_basic', [['ラクマ 値段変更のみ', 1980]]],
+    ['ms_basic', [['メルカリShops 値段変更のみ', 1980]]],
+  ])('%s の人 → 同じサイトだけ', (key, want) => {
+    expect(brief(sel([key]))).toEqual(want);
+  });
+  it('どの組み合わせでも、契約していないサイトのプラン・機能は出ない', () => {
+    const keys = master.packages.map((p: { package_key: string }) => p.package_key).filter((k: string) => k !== 'trial' && k !== 'premium');
+    for (const a of keys) for (const b of keys) {
+      const sites = new Set([siteOf(a), siteOf(b)]);
+      if (a !== b && sites.size === 1) continue;
+      for (const o of optionsOf(sel(a === b ? [a] : [a, b]))) {
+        for (const k of o.packages) expect(sites).toContain(siteOf(k));
+        for (const k of o.features) expect(sites).toContain(master.features.find((f: { feature_key: string }) => f.feature_key === k).site);
+      }
+    }
+  });
   it('巡回オプション付きプレミアム: 必要な在庫管理シートを足した額にする', () => {
-    const o = optionsOf(sel(['premium'], ['AutoMultiChannel'], ['メルカリ', 'ラクマ']));
-    const withPatrol = o.find((x) => x.features.includes('AutoMultiChannel'))!;
+    const o = optionsOf(sel(['premium'], ['AutoMultiChannel'], ['メルカリ', 'ラクマ']), 'mercari');
+    const withPatrol = o.find((x) => x.features.includes('AutoMultiChannel') && !x.packages.includes('premium'))!;
     expect(withPatrol.features).toContain('InventorySheet');
     expect(o.every((x) => x.total === resolvePlanSelectionFrom(master, x).total)).toBe(true);
   });
@@ -91,6 +122,8 @@ let intents: Map<string, { payload: string; used_at: string | null; created_at: 
 let annual: boolean;
 let customer: Record<string, unknown> | null;
 let masterBroken: boolean;
+let usage: Array<{ service: string; days: number; runs: number }> | 'broken' | 'hang';
+let usageReads: unknown[][];
 
 const db = {
   prepare(sql: string) {
@@ -113,6 +146,12 @@ const db = {
           if (masterBroken) throw new Error('D1 down');
           return { results: [...master.features.map((f: Record<string, unknown>) => ({ kind: 'feature', key: f.feature_key, payload: JSON.stringify(f) })), ...master.packages.map((p: Record<string, unknown>) => ({ kind: 'package', key: p.package_key, payload: JSON.stringify(p) }))] };
         }
+        if (/FROM furim_execution_logs/.test(sql)) {
+          usageReads.push(a);
+          if (usage === 'broken') throw new Error('D1 down');
+          if (usage === 'hang') return new Promise(() => {});
+          return { results: usage };
+        }
         return { results: [] };
       },
     });
@@ -127,7 +166,7 @@ const tap = (c: ReturnType<typeof client>, t: string, e: Record<string, string> 
 const sent = (c: ReturnType<typeof client>, n = 0) => c.replyMessage.mock.calls[n][1] as Array<Record<string, any>>;
 
 beforeEach(() => {
-  sub = stripeSub(); stripeWrites = []; intents = new Map(); annual = false; masterBroken = false;
+  sub = stripeSub(); stripeWrites = []; intents = new Map(); annual = false; masterBroken = false; usage = []; usageReads = [];
   customer = { stripe_customer_id: 'cus_1', subscription_id: 'sub_1', subscription_source: 'plan-builder', packages: 'm_full', features: '', multi_channel_sites: '' };
   vi.stubGlobal('fetch', vi.fn(async (u: string, init: { method?: string; body?: unknown } = {}) => {
     const url = String(u);
@@ -256,7 +295,53 @@ describe('2〜4. 比べる → 確認 → 予約', () => {
       metadata: { source: 'plan-builder', packages: 'premium', features: 'AutoMultiChannel', multiChannelSites: 'メルカリ/ラクマ/ヤフフリ' },
       items: { data: [{ id: 'a', price: { id: 'price_premium', unit_amount: 19800 } }, { id: 'b', price: { id: 'price_AutoMultiChannel', unit_amount: null }, quantity: 3 }] },
     });
+    usage = [{ service: 'メルカリ', days: 28, runs: 59 }];
     const c = client(); await tap(c, PLAN_DOWN_OPEN_TEXT);
     expect(JSON.stringify(sent(c)[0])).toContain('24,760円');
+  });
+});
+
+describe('プレミアムの人は、使っているサイトのプランを見せる', () => {
+  const yf = { service: 'ヤフフリ', days: 20, runs: 40 };
+  const premiumSub = () => stripeSub({
+    metadata: { source: 'plan-builder', packages: 'premium', features: '' },
+    items: { data: [{ id: 'si_1', price: { id: 'price_premium', unit_amount: 19800 }, quantity: 1 }] },
+  });
+  const bubbles = (m: Record<string, any>) => (m.contents.type === 'carousel' ? m.contents.contents : [m.contents]);
+  const labels = (m: Record<string, any>) => bubbles(m).map((b: Record<string, any>) => b.footer.contents[0].action.text ?? b.footer.contents[0].action.label);
+  beforeEach(() => { sub = premiumSub(); });
+
+  it('ヤフフリを主に使う人には、ヤフフリのプランだけ。メルカリの記録が少しあっても出さない', async () => {
+    usage = [yf, { service: 'メルカリ', days: 2, runs: 90 }];
+    const c = client(); await tap(c, PLAN_DOWN_OPEN_TEXT);
+    expect(labels(sent(c)[0])).toEqual(['【ボタン】料金を下げる：ヤフフリ 全自動化プラン 7,980円', '【ボタン】料金を下げる：ヤフフリ 半自動化プラン 4,480円', '機能を選んで料金を見る']);
+    expect(usageReads).toEqual([['U1', '2026-11-24T12:00:00.000+09:00']]);
+  });
+  it.each([
+    ['記録が無い', []],
+    ['同点', [yf, { ...yf, service: 'ラクマ' }]],
+    ['プランの無いヤフオクが最多', [{ ...yf, service: 'ヤフオク' }, { ...yf, days: 1 }]],
+    ['記録を読めない', 'broken'],
+    ['記録の読み取りが返ってこない', 'hang'],
+  ])('%s → 「機能を選んで料金を見る」だけ', async (_n, u) => {
+    usage = u as typeof usage;
+    const c = client(); await tap(c, PLAN_DOWN_OPEN_TEXT);
+    expect(labels(sent(c)[0])).toEqual(['機能を選んで料金を見る']);
+  });
+  it('日数が同じなら回数の多いサイト', async () => {
+    usage = [{ service: 'ラクマ', days: 20, runs: 41 }, yf];
+    expect(await mostUsedSite(db, 'U1')).toBe('rakuma');
+  });
+  it('見せたあとに最多のサイトが変わっても、押したボタンのプランを確認に出す', async () => {
+    usage = [{ service: 'メルカリ', days: 21, runs: 50 }, yf];
+    const c = client(); await tap(c, pickText({ label: 'ヤフフリ 半自動化プラン', total: 4480 }));
+    expect(sent(c)[0].altText).toBe('プラン変更の内容をご確認ください');
+    expect(JSON.parse([...intents.values()][0].payload).packages).toEqual(['yf_semi']);
+  });
+  it('会員ページの返信では利用の記録を読まない（遅くしない・落とさない）', async () => {
+    customer!.packages = 'premium'; usage = 'hang';
+    const c = client(); await tapMember(c);
+    expect(sent(c).map((m) => m.type)).toEqual(['imagemap', 'flex']);
+    expect(usageReads).toEqual([]);
   });
 });
