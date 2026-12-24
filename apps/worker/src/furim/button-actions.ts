@@ -19,6 +19,9 @@ export type ButtonActionsEnv = {
   WORKER_NAME?: string;
   FURIM_TICKET_LIFF_URL?: string;
   FURIM_TICKET_PRICE_IDS?: string;
+  // 「料金を下げて続ける」（plan-down.ts・TB-5779）
+  FURIM_PLAN_DOWN?: string;
+  FURIM_ANNUAL_PREPAY_COUPON_ID?: string;
 };
 
 // プラン診断LIFFは本番/DEVでチャネルが違う。ここにベタ書きするとDEVのURLを
@@ -98,6 +101,11 @@ export async function handleButtonAction(
 ): Promise<boolean> {
   if (!rawText.includes('【ボタン】')) return false;
   const text = rawText.replace('【ボタン】', '');
+
+  if (db && rawText.startsWith('【ボタン】料金を下げ')) {
+    const { handlePlanDownButton } = await import('./plan-down.js');
+    if (await handlePlanDownButton(db, lineClient, lineUserId, replyToken, rawText.trim(), env)) return true;
+  }
 
   if (text.includes('チケット購入')) {
     const match = text.match(/チケット購入\s*(\d+)/);

@@ -166,6 +166,8 @@ export type Env = {
     FURIM_ANNUAL_PREPAY_COUPON_ID?: string;
     FURIM_ANNUAL_PREPAY_DEADLINE?: string;
     FURIM_ANNUAL_TAX_RATE_ID?: string;
+    // 「料金を下げて続ける」（furim/plan-down.ts・TB-5779）。未設定・off = 止まっている／on = 全員／U…,U… = その人だけ
+    FURIM_PLAN_DOWN?: string;
     FIREBASE_DATABASE_URL?: string;
     FIREBASE_DB_SECRET?: string;
     STRIPE_SECRET_KEY?: string;

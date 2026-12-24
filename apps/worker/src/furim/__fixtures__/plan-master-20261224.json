@@ -1,0 +1,646 @@
+{
+ "features": [
+  {
+   "site": "cross",
+   "display_name": "自動併売・巡回オプション",
+   "monthly_price": 2980,
+   "requires": "InventorySheet",
+   "billing_type": "subscription",
+   "sort_order": 480,
+   "stripe_price_id": "price_AutoMultiChannel",
+   "feature_key": "AutoMultiChannel"
+  },
+  {
+   "site": "cross",
+   "display_name": "在庫管理シート（基本料金）",
+   "monthly_price": 1000,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 470,
+   "stripe_price_id": "price_InventorySheet",
+   "feature_key": "InventorySheet"
+  },
+  {
+   "site": "mercari",
+   "display_name": "チェックコントローラー",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 90,
+   "stripe_price_id": "price_mAttributeCheckbox",
+   "feature_key": "mAttributeCheckbox"
+  },
+  {
+   "site": "mercari",
+   "display_name": "オークション",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 70,
+   "stripe_price_id": "price_mAuction",
+   "feature_key": "mAuction"
+  },
+  {
+   "site": "mercari",
+   "display_name": "自動いいね対応機能",
+   "monthly_price": 2980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 120,
+   "stripe_price_id": "price_mAutoComment",
+   "feature_key": "mAutoComment"
+  },
+  {
+   "site": "mercari",
+   "display_name": "自動取引対応機能",
+   "monthly_price": 2980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 130,
+   "stripe_price_id": "price_mAutoTransaction",
+   "feature_key": "mAutoTransaction"
+  },
+  {
+   "site": "mercari",
+   "display_name": "バックアップ",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 50,
+   "stripe_price_id": "price_mBackup",
+   "feature_key": "mBackup"
+  },
+  {
+   "site": "mercari",
+   "display_name": "値段変更",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 10,
+   "stripe_price_id": "price_mChangePrice",
+   "feature_key": "mChangePrice"
+  },
+  {
+   "site": "mercari",
+   "display_name": "コメント投稿",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 30,
+   "stripe_price_id": "price_mComment",
+   "feature_key": "mComment"
+  },
+  {
+   "site": "mercari",
+   "display_name": "コピー出品→メルカリShops",
+   "monthly_price": "",
+   "requires": "",
+   "billing_type": "ticket",
+   "sort_order": 160,
+   "stripe_price_id": "price_mCopyMShopsListing",
+   "feature_key": "mCopyMShopsListing"
+  },
+  {
+   "site": "mercari",
+   "display_name": "コピー出品→ラクマ",
+   "monthly_price": "",
+   "requires": "",
+   "billing_type": "ticket",
+   "sort_order": 170,
+   "stripe_price_id": "price_mCopyRakumaListing",
+   "feature_key": "mCopyRakumaListing"
+  },
+  {
+   "site": "mercari",
+   "display_name": "コピー出品→ヤフオク",
+   "monthly_price": "",
+   "requires": "",
+   "billing_type": "ticket",
+   "sort_order": 180,
+   "stripe_price_id": "price_mCopyYahooAuctionListing",
+   "feature_key": "mCopyYahooAuctionListing"
+  },
+  {
+   "site": "mercari",
+   "display_name": "コピー出品→ヤフフリ",
+   "monthly_price": "",
+   "requires": "",
+   "billing_type": "ticket",
+   "sort_order": 190,
+   "stripe_price_id": "price_mCopyYahooFleamarketListing",
+   "feature_key": "mCopyYahooFleamarketListing"
+  },
+  {
+   "site": "mercari",
+   "display_name": "コメント削除",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 40,
+   "stripe_price_id": "price_mDeleteComment",
+   "feature_key": "mDeleteComment"
+  },
+  {
+   "site": "mercari",
+   "display_name": "商品削除",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 80,
+   "stripe_price_id": "price_mDeleteProduct",
+   "feature_key": "mDeleteProduct"
+  },
+  {
+   "site": "mercari",
+   "display_name": "下書き予約出品機能",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 145,
+   "stripe_price_id": "price_mDraftScheduledListing",
+   "feature_key": "mDraftScheduledListing"
+  },
+  {
+   "site": "mercari",
+   "display_name": "出品一覧追加情報表示",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 100,
+   "stripe_price_id": "price_mLoadAdditionalInfo",
+   "feature_key": "mLoadAdditionalInfo"
+  },
+  {
+   "site": "mercari",
+   "display_name": "ショップ調査機能",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 140,
+   "stripe_price_id": "price_mProfileOptions",
+   "feature_key": "mProfileOptions"
+  },
+  {
+   "site": "mercari",
+   "display_name": "プロモーション",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 147,
+   "stripe_price_id": "price_mPromotion",
+   "feature_key": "mPromotion"
+  },
+  {
+   "site": "mercari",
+   "display_name": "再出品",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 60,
+   "stripe_price_id": "price_mRelist",
+   "feature_key": "mRelist"
+  },
+  {
+   "site": "mercari",
+   "display_name": "商品別底値設定",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 20,
+   "stripe_price_id": "price_mSetBottomPrice",
+   "feature_key": "mSetBottomPrice"
+  },
+  {
+   "site": "mercari",
+   "display_name": "売上表CSV出力機能",
+   "monthly_price": 480,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 150,
+   "stripe_price_id": "price_mSoldCSV",
+   "feature_key": "mSoldCSV"
+  },
+  {
+   "site": "mercari",
+   "display_name": "自動化処理予約機能",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 110,
+   "stripe_price_id": "price_mTimeReservation",
+   "feature_key": "mTimeReservation"
+  },
+  {
+   "site": "mercariShops",
+   "display_name": "チェックコントローラー",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 230,
+   "stripe_price_id": "price_msAttributeCheckbox",
+   "feature_key": "msAttributeCheckbox"
+  },
+  {
+   "site": "mercariShops",
+   "display_name": "値段変更",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 200,
+   "stripe_price_id": "price_msChangePrice",
+   "feature_key": "msChangePrice"
+  },
+  {
+   "site": "mercariShops",
+   "display_name": "商品削除",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 220,
+   "stripe_price_id": "price_msDeleteProduct",
+   "feature_key": "msDeleteProduct"
+  },
+  {
+   "site": "mercariShops",
+   "display_name": "出品一覧追加情報表示",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 240,
+   "stripe_price_id": "price_msListingModification",
+   "feature_key": "msListingModification"
+  },
+  {
+   "site": "mercariShops",
+   "display_name": "再出品",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 260,
+   "stripe_price_id": "price_msRelist",
+   "feature_key": "msRelist"
+  },
+  {
+   "site": "mercariShops",
+   "display_name": "商品別底値設定",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 210,
+   "stripe_price_id": "price_msSetBottomPrice",
+   "feature_key": "msSetBottomPrice"
+  },
+  {
+   "site": "mercariShops",
+   "display_name": "自動化処理予約機能",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 250,
+   "stripe_price_id": "price_msTimeReservation",
+   "feature_key": "msTimeReservation"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "チェックコントローラー",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 330,
+   "stripe_price_id": "price_rAttributeCheckbox",
+   "feature_key": "rAttributeCheckbox"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "自動いいね対応機能",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 360,
+   "stripe_price_id": "price_rAutoComment",
+   "feature_key": "rAutoComment"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "自動取引対応機能",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 370,
+   "stripe_price_id": "price_rAutoTransaction",
+   "feature_key": "rAutoTransaction"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "値段変更",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 260,
+   "stripe_price_id": "price_rChangePrice",
+   "feature_key": "rChangePrice"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "コメント投稿",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 270,
+   "stripe_price_id": "price_rComment",
+   "feature_key": "rComment"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "コメント削除",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 280,
+   "stripe_price_id": "price_rDeleteComment",
+   "feature_key": "rDeleteComment"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "商品削除",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 320,
+   "stripe_price_id": "price_rDeleteProduct",
+   "feature_key": "rDeleteProduct"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "出品一覧追加情報表示",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 340,
+   "stripe_price_id": "price_rListingModification",
+   "feature_key": "rListingModification"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "再出品",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 310,
+   "stripe_price_id": "price_rRelist",
+   "feature_key": "rRelist"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "商品別底値設定",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 290,
+   "stripe_price_id": "price_rSetBottomPrice",
+   "feature_key": "rSetBottomPrice"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "売上表CSV出力機能",
+   "monthly_price": 480,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 375,
+   "stripe_price_id": "price_rSoldCSV",
+   "feature_key": "rSoldCSV"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "自動化処理予約機能",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 350,
+   "stripe_price_id": "price_rTimeReservation",
+   "feature_key": "rTimeReservation"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "チェックコントローラー",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 430,
+   "stripe_price_id": "price_yfAttributeCheckbox",
+   "feature_key": "yfAttributeCheckbox"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "自動取引対応機能",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 460,
+   "stripe_price_id": "price_yfAutoTransaction",
+   "feature_key": "yfAutoTransaction"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "値段変更",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 380,
+   "stripe_price_id": "price_yfChangePrice",
+   "feature_key": "yfChangePrice"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "配送方法変更",
+   "monthly_price": 480,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 420,
+   "stripe_price_id": "price_yfChangeShipping",
+   "feature_key": "yfChangeShipping"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "商品削除",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 410,
+   "stripe_price_id": "price_yfDeleteProduct",
+   "feature_key": "yfDeleteProduct"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "出品一覧追加情報表示",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 440,
+   "stripe_price_id": "price_yfListingModification",
+   "feature_key": "yfListingModification"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "ショップ調査機能",
+   "monthly_price": 480,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 470,
+   "stripe_price_id": "price_yfProfileOptions",
+   "feature_key": "yfProfileOptions"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "再出品",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 400,
+   "stripe_price_id": "price_yfRelist",
+   "feature_key": "yfRelist"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "商品別底値設定",
+   "monthly_price": 980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 390,
+   "stripe_price_id": "price_yfSetBottomPrice",
+   "feature_key": "yfSetBottomPrice"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "売上表CSV出力機能",
+   "monthly_price": 480,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 480,
+   "stripe_price_id": "price_yfSoldCSV",
+   "feature_key": "yfSoldCSV"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "自動化処理予約機能",
+   "monthly_price": 1980,
+   "requires": "",
+   "billing_type": "subscription",
+   "sort_order": 450,
+   "stripe_price_id": "price_yfTimeReservation",
+   "feature_key": "yfTimeReservation"
+  }
+ ],
+ "packages": [
+  {
+   "site": "mercari",
+   "display_name": "メルカリ 基本プラン",
+   "monthly_price": "3980",
+   "plan_type": "basic",
+   "features": "mChangePrice,mComment,mDeleteComment,mCopyMShopsListing,mCopyRakumaListing,mCopyYahooAuctionListing,mCopyYahooFleamarketListing",
+   "sort_order": "30",
+   "stripe_price_id": "price_m_basic",
+   "package_key": "m_basic"
+  },
+  {
+   "site": "mercari",
+   "display_name": "メルカリ 全自動化プラン",
+   "monthly_price": "8980",
+   "plan_type": "full",
+   "features": "mChangePrice,mSetBottomPrice,mComment,mDeleteComment,mBackup,mRelist,mAuction,mDeleteProduct,mAttributeCheckbox,mLoadAdditionalInfo,mTimeReservation,mAutoComment,mAutoTransaction,mProfileOptions,mDraftScheduledListing,mPromotion,mSoldCSV,mCopyMShopsListing,mCopyRakumaListing,mCopyYahooAuctionListing,mCopyYahooFleamarketListing",
+   "sort_order": "10",
+   "stripe_price_id": "price_m_full",
+   "package_key": "m_full"
+  },
+  {
+   "site": "mercari",
+   "display_name": "メルカリ 半自動化プラン",
+   "monthly_price": "5980",
+   "plan_type": "semi",
+   "features": "mChangePrice,mComment,mDeleteComment,mAttributeCheckbox,mLoadAdditionalInfo,mTimeReservation,mProfileOptions,mCopyMShopsListing,mCopyRakumaListing,mCopyYahooAuctionListing,mCopyYahooFleamarketListing",
+   "sort_order": "20",
+   "stripe_price_id": "price_m_semi",
+   "package_key": "m_semi"
+  },
+  {
+   "site": "mercariShops",
+   "display_name": "メルカリShops 基本プラン",
+   "monthly_price": "2980",
+   "plan_type": "basic",
+   "features": "msChangePrice,msSetBottomPrice,msDeleteProduct,msAttributeCheckbox,msListingModification,msTimeReservation",
+   "sort_order": "40",
+   "stripe_price_id": "price_ms_basic",
+   "package_key": "ms_basic"
+  },
+  {
+   "site": "all",
+   "display_name": "全フリマ全機能解放プレミアムプラン",
+   "monthly_price": "19800",
+   "plan_type": "premium",
+   "features": "mChangePrice,mSetBottomPrice,mComment,mDeleteComment,mBackup,mRelist,mAuction,mDeleteProduct,mAttributeCheckbox,mLoadAdditionalInfo,mTimeReservation,mAutoComment,mAutoTransaction,mProfileOptions,mDraftScheduledListing,mPromotion,mSoldCSV,mCopyMShopsListing,mCopyRakumaListing,mCopyYahooAuctionListing,mCopyYahooFleamarketListing,msChangePrice,msSetBottomPrice,msDeleteProduct,msAttributeCheckbox,msListingModification,msTimeReservation,msRelist,rChangePrice,rComment,rDeleteComment,rSetBottomPrice,rRelist,rDeleteProduct,rAttributeCheckbox,rListingModification,rTimeReservation,rAutoComment,rAutoTransaction,rSoldCSV,yfChangePrice,yfSetBottomPrice,yfRelist,yfDeleteProduct,yfChangeShipping,yfAttributeCheckbox,yfListingModification,yfTimeReservation,yfAutoTransaction,yfProfileOptions,yfSoldCSV,InventorySheet",
+   "sort_order": "100",
+   "stripe_price_id": "price_premium",
+   "package_key": "premium"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "ラクマ 基本プラン",
+   "monthly_price": "2980",
+   "plan_type": "basic",
+   "features": "rChangePrice,rComment,rDeleteComment",
+   "sort_order": "70",
+   "stripe_price_id": "price_r_basic",
+   "package_key": "r_basic"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "ラクマ 全自動化プラン",
+   "monthly_price": "7980",
+   "plan_type": "full",
+   "features": "rChangePrice,rSetBottomPrice,rComment,rDeleteComment,rRelist,rDeleteProduct,rAttributeCheckbox,rListingModification,rTimeReservation,rAutoComment,rAutoTransaction,rSoldCSV",
+   "sort_order": "50",
+   "stripe_price_id": "price_r_full",
+   "package_key": "r_full"
+  },
+  {
+   "site": "rakuma",
+   "display_name": "ラクマ 半自動化プラン",
+   "monthly_price": "4980",
+   "plan_type": "semi",
+   "features": "rChangePrice,rComment,rDeleteComment,rAttributeCheckbox,rListingModification,rTimeReservation",
+   "sort_order": "60",
+   "stripe_price_id": "price_r_semi",
+   "package_key": "r_semi"
+  },
+  {
+   "site": "all",
+   "display_name": "友達登録トライアル（全機能）",
+   "monthly_price": "0",
+   "plan_type": "trial",
+   "features": "mChangePrice,mSetBottomPrice,mComment,mDeleteComment,mBackup,mRelist,mAuction,mDeleteProduct,mAttributeCheckbox,mLoadAdditionalInfo,mTimeReservation,mAutoComment,mAutoTransaction,mProfileOptions,mDraftScheduledListing,mSoldCSV,mCopyMShopsListing,mCopyRakumaListing,mCopyYahooAuctionListing,mCopyYahooFleamarketListing,msChangePrice,msSetBottomPrice,msDeleteProduct,msAttributeCheckbox,msListingModification,msTimeReservation,msRelist,rChangePrice,rComment,rDeleteComment,rSetBottomPrice,rRelist,rDeleteProduct,rAttributeCheckbox,rListingModification,rTimeReservation,rAutoComment,rAutoTransaction,rSoldCSV,yfChangePrice,yfSetBottomPrice,yfRelist,yfDeleteProduct,yfChangeShipping,yfAttributeCheckbox,yfListingModification,yfTimeReservation,yfAutoTransaction,yfProfileOptions,yfSoldCSV,InventorySheet,AutoMultiChannel=メルカリ/ラクマ/Shops/ヤフオク/ヤフフリ",
+   "sort_order": "110",
+   "stripe_price_id": "price_trial",
+   "package_key": "trial"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "ヤフフリ 全自動化プラン",
+   "monthly_price": "7980",
+   "plan_type": "full",
+   "features": "yfChangePrice,yfSetBottomPrice,yfRelist,yfDeleteProduct,yfChangeShipping,yfAttributeCheckbox,yfListingModification,yfTimeReservation,yfAutoTransaction,yfProfileOptions,yfSoldCSV",
+   "sort_order": "80",
+   "stripe_price_id": "price_yf_full",
+   "package_key": "yf_full"
+  },
+  {
+   "site": "yahooFlea",
+   "display_name": "ヤフフリ 半自動化プラン",
+   "monthly_price": "4480",
+   "plan_type": "semi",
+   "features": "yfChangePrice,yfAttributeCheckbox,yfListingModification,yfTimeReservation",
+   "sort_order": "90",
+   "stripe_price_id": "price_yf_semi",
+   "package_key": "yf_semi"
+  }
+ ]
+}

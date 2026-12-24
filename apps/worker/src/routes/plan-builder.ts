@@ -40,6 +40,7 @@ type Pkg = {
 };
 
 type Master = { features: Feature[]; packages: Pkg[] };
+export type PlanBuilderMaster = Master;
 
 // Stripe AutoMultiChannel price（tiers_mode=graduated）のtier2 unit_amountと一致させること。
 // tier1（〜2サイト flat）は機能マスタのmonthly_priceが正。
@@ -237,7 +238,10 @@ export function includedFeatureKeys(pkgs: Array<{ features?: string }>): Set<str
 
 // 選択内容を検証して価格情報つきで展開する（checkout / intent 共用）
 export async function resolvePlanSelection(db: D1Database | undefined, body: PlanSelectionInput) {
-  const master = await loadPlanBuilderMaster(db);
+  return resolvePlanSelectionFrom(await loadPlanBuilderMaster(db), body);
+}
+
+export function resolvePlanSelectionFrom(master: Master, body: PlanSelectionInput) {
   const pkgByKey = Object.fromEntries(master.packages.map((p) => [p.package_key, p]));
   const featByKey = Object.fromEntries(master.features.map((f) => [f.feature_key, f]));
 

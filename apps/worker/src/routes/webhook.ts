@@ -33,7 +33,7 @@ import { withOutgoingLog } from '../utils/message-log.js';
 import { notifyStaffOfIncomingMessage } from '../services/push-notify.js';
 import { isIgnoredFriend } from '../furim/ignored-friend.js';
 
-type WebhookEnv = RichMenuEnv & FurimActionsEnv & { LIFF_URL?: string; AI?: AIChatEnv['AI']; GITHUB_PAT?: string; VAPID_PUBLIC_KEY?: string; VAPID_PRIVATE_KEY?: string; VAPID_SUBJECT?: string; WORKER_NAME?: string; FURIM_TICKET_LIFF_URL?: string; FURIM_TICKET_PRICE_IDS?: string; FURIM_EXT_CACHE?: KVNamespace };
+type WebhookEnv = RichMenuEnv & FurimActionsEnv & { LIFF_URL?: string; AI?: AIChatEnv['AI']; GITHUB_PAT?: string; VAPID_PUBLIC_KEY?: string; VAPID_PRIVATE_KEY?: string; VAPID_SUBJECT?: string; WORKER_NAME?: string; FURIM_TICKET_LIFF_URL?: string; FURIM_TICKET_PRICE_IDS?: string; FURIM_EXT_CACHE?: KVNamespace; FURIM_ANNUAL_PREPAY_COUPON_ID?: string };
 import type { Env } from '../index.js';
 
 const webhook = new Hono<Env>();
@@ -595,6 +595,8 @@ async function handleEvent(
           WORKER_NAME: buttonEnv.WORKER_NAME,
           FURIM_TICKET_LIFF_URL: buttonEnv.FURIM_TICKET_LIFF_URL,
           FURIM_TICKET_PRICE_IDS: buttonEnv.FURIM_TICKET_PRICE_IDS,
+          FURIM_PLAN_DOWN: buttonEnv.FURIM_PLAN_DOWN,
+          FURIM_ANNUAL_PREPAY_COUPON_ID: buttonEnv.FURIM_ANNUAL_PREPAY_COUPON_ID,
         }, db);
         if (handled) return;
         const rule = await findExactAutoReply(db, incomingText, lineAccountId);
@@ -622,6 +624,7 @@ async function handleEvent(
         WORKER_URL: env.WORKER_URL,
         WORKER_PUBLIC_URL: workerUrl,
         FURIM_AMBASSADOR_OFFER_ID: env.FURIM_AMBASSADOR_OFFER_ID,
+        FURIM_PLAN_DOWN: env.FURIM_PLAN_DOWN,
       }, db), db);
       if (furimHandled) return;
     }
