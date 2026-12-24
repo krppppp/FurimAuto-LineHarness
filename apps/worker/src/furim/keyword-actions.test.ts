@@ -25,7 +25,6 @@ function makeReferralDb(opts: {
   customers?: Record<string, Record<string, unknown>>;
   coupons?: Record<string, string>;
   counts?: { total: number; rewarded: number; applied: number };
-  pendingReward?: Record<string, unknown> | null;
 } = {}) {
   const writes: Write[] = [];
   const coupons = opts.coupons ?? { 'お友達紹介初回月額プラン半額クーポン': 'IDLf7QBx', 'アンバサダー1500円引きクーポン': 'Tb8WoYb4' };
@@ -54,7 +53,6 @@ function makeReferralDb(opts: {
               }
               if (/FROM furim_coupons WHERE name/.test(sql)) { const id = coupons[String(args[0])]; return id ? { coupon_id: id } : null; }
               if (/count\(\*\) AS total/.test(sql)) return opts.counts ?? { total: 0, rewarded: 0, applied: 0 };
-              if (/reward_applied_at IS NULL/.test(sql) && /ORDER BY created_at LIMIT 1/.test(sql)) return opts.pendingReward === undefined ? { id: 'ref-new', reward_coupon_name: 'アンバサダー1500円引きクーポン', reward_coupon_id: 'Tb8WoYb4' } : opts.pendingReward;
               if (/FROM scenarios WHERE name/.test(sql)) return null;
               return null;
             },
@@ -68,15 +66,12 @@ function makeReferralDb(opts: {
 
 const env = { STRIPE_SECRET_KEY: 'sk_test' };
 
-function stubStripe(opts: { ambassadorDiscount?: boolean; monthly?: number } = {}) {
+function stubStripe(opts: { monthly?: number } = {}) {
   const calls: Array<{ url: string; body?: string; method?: string }> = [];
   const fetchStub = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
     calls.push({ url, body: init?.body, method: init?.method });
     if (/\/v1\/subscriptions\?customer=/.test(url)) {
       return { ok: true, json: async () => ({ data: [{ items: { data: [{ price: { unit_amount: opts.monthly ?? 5980 }, quantity: 1 }] } }] }) };
-    }
-    if (/\/v1\/customers\/cus_amb$/.test(url) && !init?.method) {
-      return { ok: true, json: async () => (opts.ambassadorDiscount ? { discount: { coupon: { id: 'x' } } } : {}) };
     }
     return { ok: true, json: async () => ({}), text: async () => '' };
   });
@@ -161,7 +156,7 @@ describe('processReferral（D1 だけで完結・Capsec #244）', () => {
     expect(result).toEqual({ ok: false, reason: 'self_referral' });
   });
 
-  it('成立: 台帳に記録 → 被紹介者に半額クーポン → 期限 +7 日（D1）→ 2 通の通知 → 報酬クーポン適用（GAS は呼ばない）', async () => {
+  it('成立: 台帳に記録 → 被紹介者に半額クーポン → 期限 +7 日（D1）→ 2 通の通知。紹介した会員のクーポンは予定だけで、まだ付けない（TB-5625）', async () => {
     const calls = stubStripe({ monthly: 5980 });
     const client = makeClient();
     const { db, writes } = makeReferralDb();
@@ -182,32 +177,22 @@ describe('processReferral（D1 だけで完結・Capsec #244）', () => {
     const extend = writes.find((w) => /INSERT INTO furim_customers/.test(w.sql) && w.sql.includes('subscription_end_at'));
     expect(extend?.args).toContain('2026-10-04T12:00:00.000+09:00');
     expect(writes.some((w) => /gas_retry_jobs/.test(w.sql))).toBe(false);
-    // 通知: 被紹介者は reply、アンバサダーは push（クーポン付与の文面）
+    // 通知: 被紹介者は reply、アンバサダーは push（まだ付かない文面）
     expect((client.replyMessage.mock.calls[0][1] as { text: string }[])[0].text).toContain('無料試用期間を1週間追加');
     expect(client.pushMessage.mock.calls[0][0]).toBe('Uamb');
-    expect((client.pushMessage.mock.calls[0][1] as { text: string }[])[0].text).toContain('アンバサダー1500円引きクーポンを付与');
-    // 報酬クーポンは Stripe 適用後に reward_applied_at
-    const ambPost = calls.find((c) => c.url.endsWith('/v1/customers/cus_amb') && c.method === 'POST');
-    expect(ambPost?.body).toContain('coupon=Tb8WoYb4');
-    expect(writes.some((w) => /UPDATE furim_referrals SET reward_applied_at/.test(w.sql))).toBe(true);
+    expect((client.pushMessage.mock.calls[0][1] as { text: string }[])[0].text).toContain('まだ付いていません');
+    expect(insert?.sql).toContain('reward_pending_coupon_name');
+    expect(insert?.sql).not.toContain('reward_coupon_name');
+    expect(calls.some((c) => c.method === 'POST' && c.body?.includes('Tb8WoYb4'))).toBe(false);
+    expect(writes.some((w) => /UPDATE furim_referrals/.test(w.sql))).toBe(false);
     // 紹介経由タグ
     expect(writes.some((w) => /INSERT OR IGNORE INTO friend_tags/.test(w.sql))).toBe(true);
-  });
-
-  it('アンバサダーに既存の discount があれば報酬は未来に充当（適用しない）', async () => {
-    const calls = stubStripe({ ambassadorDiscount: true });
-    const client = makeClient();
-    const { db, writes } = makeReferralDb();
-    await processReferral(client as never, 'Uintroduced', 'AMB12345', env, db as never, {});
-    expect((client.pushMessage.mock.calls[1][1] as { text: string }[])[0].text).toContain('未来の支払いに充当');
-    expect(calls.some((c) => c.url.endsWith('/v1/customers/cus_amb') && c.method === 'POST')).toBe(false);
-    expect(writes.some((w) => /UPDATE furim_referrals SET reward_applied_at/.test(w.sql))).toBe(false);
   });
 
   it('報酬クーポンが 10 枚に達していれば付与せず感謝の文面', async () => {
     stubStripe();
     const client = makeClient();
-    const { db, writes } = makeReferralDb({ counts: { total: 12, rewarded: 10, applied: 10 }, pendingReward: null });
+    const { db, writes } = makeReferralDb({ counts: { total: 12, rewarded: 10, applied: 10 } });
     await processReferral(client as never, 'Uintroduced', 'AMB12345', env, db as never, {});
     const insert = writes.find((w) => /INSERT INTO furim_referrals/.test(w.sql));
     expect(insert?.args).not.toContain('アンバサダー1500円引きクーポン');

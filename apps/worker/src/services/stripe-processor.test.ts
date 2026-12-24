@@ -44,6 +44,11 @@ vi.mock('../furim/annual-prepay.js', async (importOriginal) => ({
 vi.mock('../furim/referral-store.js', () => ({
   findUnappliedReward: vi.fn().mockResolvedValue(null),
   markRewardApplied: vi.fn(),
+  findPendingReferral: vi.fn().mockResolvedValue(null),
+  getRewardCouponIds: vi.fn().mockResolvedValue(new Set()),
+  grantReward: vi.fn(),
+  holdReward: vi.fn(),
+  markRewardNotified: vi.fn(),
 }));
 
 import {
@@ -799,5 +804,41 @@ describe('processStripeEvent — 紹介報酬のガード（年払い中は積�
 
     expect(posts).toContain('/v1/subscriptions/sub_ap');
     expect(markRewardApplied).toHaveBeenCalledWith(db, 'ref_1');
+  });
+});
+
+describe('processStripeEvent — 紹介された人の初めての支払い（TB-5625）', () => {
+  const invoice = (amount_paid: number) => ({
+    id: 'evt_ref',
+    type: 'invoice.payment_succeeded',
+    data: { object: { id: 'in_ref', customer: 'cus_i', subscription: 'sub_i', billing_reason: 'subscription_create', amount_paid, metadata: { lineUserId: 'U1' } } },
+  });
+  const envWithKey = { LINE_CHANNEL_ACCESS_TOKEN: 'tok', STRIPE_SECRET_KEY: 'sk_test' } as never;
+  beforeEach(() => {
+    vi.mocked(getFriendByLineUserId).mockResolvedValue({ id: 'friend-1' } as never);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  test('0 円の請求では紹介を見ず、払ったら見る。年払いの一括も見る', async () => {
+    const { findPendingReferral } = await import('../furim/referral-store.js');
+    vi.mocked(findPendingReferral).mockClear();
+    await processStripeEvent(makeDb(null, 'U1').db, envWithKey, invoice(0));
+    expect(findPendingReferral).not.toHaveBeenCalled();
+    await processStripeEvent(makeDb(null, 'U1').db, envWithKey, invoice(1490));
+    expect(findPendingReferral).toHaveBeenCalledTimes(1);
+    await processStripeEvent(makeDb(null).db, envWithKey, {
+      id: 'evt_ap_r', type: 'payment_intent.succeeded',
+      data: { object: { id: 'pi_r', amount: 98780, customer: 'cus_i', metadata: { purchaseType: 'annual_prepay', lineUserId: 'U1' } } },
+    });
+    expect(findPendingReferral).toHaveBeenCalledTimes(2);
+  });
+
+  test('紹介の処理が落ちても本人への案内は送り、最後に throw して再処理に回す', async () => {
+    const { findPendingReferral } = await import('../furim/referral-store.js');
+    vi.mocked(findPendingReferral).mockRejectedValueOnce(new Error('D1 down'));
+    vi.mocked(fireEvent).mockClear();
+    await expect(processStripeEvent(makeDb(null, 'U1').db, envWithKey, invoice(1490))).rejects.toThrow(/referral reward incomplete/);
+    expect(fireEvent).toHaveBeenCalledTimes(1);
   });
 });

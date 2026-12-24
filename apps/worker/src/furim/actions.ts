@@ -544,7 +544,7 @@ async function actionAmbassador(
         contents: [
           { type: 'text', text: 'アンバサダー制度', weight: 'bold', size: 'lg' },
           { type: 'text', text: 'お友達にFurimAutoを紹介すると、紹介した方にもされた方にも特典があります。', size: 'sm', color: '#666666', wrap: true },
-          { type: 'text', text: '・あなた：ご加入プランに応じた割引クーポン（最大10枚）\n・お友達：無料お試し期間＋1週間＆初月50%OFFクーポン', size: 'sm', wrap: true },
+          { type: 'text', text: '・あなた：お友達が初めてお支払いされたときに、ご加入プランに応じた割引クーポン（最大10枚）\n・お友達：無料お試し期間＋1週間＆初月50%OFFクーポン', size: 'sm', wrap: true },
           ...urlSection,
         ],
       },

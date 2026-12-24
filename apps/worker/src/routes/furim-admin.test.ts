@@ -663,7 +663,7 @@ describe('#253 decision #372: 列順・内部 ID・日本語ラベル・日時�
 
     // 内部 ID は一覧から外れ、外部 ID は残る
     const referrals = by('furim_referrals');
-    expect(referrals.columns.filter((c) => c.internal).map((c) => c.name)).toEqual(['id', 'affiliate_id', 'ambassador_friend_id', 'introduced_friend_id', 'ref_code', 'reward_coupon_id', 'introduced_coupon_id']);
+    expect(referrals.columns.filter((c) => c.internal).map((c) => c.name)).toEqual(['id', 'affiliate_id', 'ambassador_friend_id', 'introduced_friend_id', 'ref_code', 'reward_coupon_id', 'reward_pending_coupon_id', 'reward_granted_ref', 'reward_notified_at', 'introduced_coupon_id']);
     expect(referrals.listColumns).not.toContain('introduced_friend_id');
     expect(referrals.listColumns[0]).toBe('created_at');
     expect(by('affiliates').listColumns).not.toContain('friend_id');
@@ -705,9 +705,9 @@ describe('#253 decision #372: 列順・内部 ID・日本語ラベル・日時�
     const text = new TextDecoder().decode(new Uint8Array(await res.arrayBuffer()));
     const [head, first] = text.replace(/^\ufeff/, '').trim().split('\r\n');
     expect(head).toBe(
-      '被紹介者LINE表示名,紹介日時,アンバサダーLINE表示名,アンバサダーLINE_ID,プラン名（アンバサダー）,クーポン名（アンバサダー報酬）,クーポン適用日時,被紹介者LINE_ID,紹介コード,経路,報酬クーポンID,被紹介者クーポンID,試用延長日数,内部ID,アンバサダー内部ID,アンバサダー友だち内部ID,被紹介者友だち内部ID',
+      '被紹介者LINE表示名,紹介日時,アンバサダーLINE表示名,アンバサダーLINE_ID,プラン名（アンバサダー）,初めての支払いで付く予定のクーポン,クーポンが付いた日時,付けていない理由,クーポン名（アンバサダー報酬）,クーポン適用日時,被紹介者LINE_ID,紹介コード,経路,報酬クーポンID,付く予定のクーポンID,付いたときの支払いID,被紹介者クーポンID,試用延長日数,内部ID,アンバサダー内部ID,アンバサダー友だち内部ID,被紹介者友だち内部ID,付いた通知の日時',
     );
-    expect(first).toBe('たろう,2026/09/13 23:45:43,はなこ,U2,,,2026/09/04 19:12:54,U1,R,url,,,7,r1,a1,f2,f1');
+    expect(first).toBe('たろう,2026/09/13 23:45:43,はなこ,U2,,,,,,2026/09/04 19:12:54,U1,R,url,,,,,7,r1,a1,f2,f1,');
   });
 
   it('顧客 CSV は 2 列目が友だち登録日時（表示形式）', async () => {
@@ -837,8 +837,8 @@ describe('#253 decision #378: アンバサダー・紹介履歴をスプシの�
 
     const ref = body.data.find((t) => t.name === 'furim_referrals')!;
     expect(ref.listColumns).toEqual([
-      'created_at', '_ambassador_display_name', 'ambassador_plan_name', 'reward_coupon_name', 'reward_applied_at',
-      'source', 'trial_extended_days',
+      'created_at', '_ambassador_display_name', 'ambassador_plan_name', 'reward_pending_coupon_name', 'reward_granted_at', 'reward_hold_reason',
+      'reward_coupon_name', 'reward_applied_at', 'source', 'trial_extended_days',
     ]);
     expect(ref.displayNameLabel).toBe('被紹介者LINE表示名');
     expect(body.data.find((t) => t.name === 'furim_customers')!.virtualColumns.map((v) => v.name)).toEqual(['_last_paid_amount', '_payment_count', '_payment_total']);
@@ -943,7 +943,7 @@ describe('#263 顧客マスター以外の ID 類は一覧から外しドロワ�
     furim_payments: ['invoice_id', 'stripe_event_id', 'line_user_id', 'stripe_customer_id', 'subscription_id'],
     furim_ticket_ledger: ['id', 'line_user_id', 'idempotency_key', 'payment_intent_id'],
     furim_cancellations: ['id', 'line_user_id', 'stripe_event_id', 'subscription_id'],
-    furim_referrals: ['id', 'affiliate_id', 'ambassador_friend_id', 'introduced_friend_id', 'ref_code', 'reward_coupon_id', 'introduced_coupon_id', '_ambassador_line_user_id', '_introduced_line_user_id'],
+    furim_referrals: ['id', 'affiliate_id', 'ambassador_friend_id', 'introduced_friend_id', 'ref_code', 'reward_coupon_id', 'reward_pending_coupon_id', 'reward_granted_ref', 'reward_notified_at', 'introduced_coupon_id', '_ambassador_line_user_id', '_introduced_line_user_id'],
     affiliates: ['id', 'friend_id', 'name', 'commission_rate', 'is_active', '_line_user_id'],
     furim_coupons: ['coupon_id'],
     furim_execution_logs: ['id', 'line_user_id', 'key_code'],

@@ -71,8 +71,9 @@ export type NewReferral = {
   refCode?: string | null;
   source: 'url' | 'keyword' | 'retry';
   ambassadorPlanName?: string | null;
-  rewardCouponName?: string | null;
-  rewardCouponId?: string | null;
+  // 支払いが確認できたら付ける予定のクーポン（TB-5625）
+  pendingCouponName?: string | null;
+  pendingCouponId?: string | null;
   introducedCouponId?: string | null;
   trialExtendedDays?: number;
 };
@@ -84,12 +85,12 @@ export async function recordReferral(db: D1Database, r: NewReferral): Promise<st
     await db
       .prepare(
         `INSERT INTO furim_referrals (id, affiliate_id, ambassador_friend_id, introduced_friend_id, ref_code, source, ambassador_plan_name,
-           reward_coupon_name, reward_coupon_id, reward_applied_at, introduced_coupon_id, trial_extended_days, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+           reward_pending_coupon_name, reward_pending_coupon_id, introduced_coupon_id, trial_extended_days, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id, r.affiliateId, r.ambassadorFriendId, r.introducedFriendId, r.refCode ?? null, r.source, r.ambassadorPlanName ?? null,
-        r.rewardCouponName ?? null, r.rewardCouponId ?? null, r.introducedCouponId ?? null, r.trialExtendedDays ?? 0, jstNow(),
+        r.pendingCouponName ?? null, r.pendingCouponId ?? null, r.introducedCouponId ?? null, r.trialExtendedDays ?? 0, jstNow(),
       )
       .run();
     return id;
@@ -125,4 +126,57 @@ export async function markRewardApplied(db: D1Database, referralId: string): Pro
     .bind(jstNow(), referralId)
     .run();
   return (res.meta?.changes ?? 0) > 0;
+}
+
+export type PendingReferral = {
+  id: string;
+  ambassador_friend_id: string;
+  reward_pending_coupon_name: string;
+  reward_granted_at: string | null;
+  reward_granted_ref: string | null;
+  reward_hold_reason: string | null;
+  reward_notified_at: string | null;
+};
+
+/** 支払いで付く約束の紹介（TB-5625）。切り替え前の行・取り消した行・紹介パートナーの行は予定が NULL なので出ない */
+export async function findPendingReferral(db: D1Database, introducedFriendId: string): Promise<PendingReferral | null> {
+  return db
+    .prepare(
+      `SELECT id, ambassador_friend_id, reward_pending_coupon_name, reward_granted_at, reward_granted_ref, reward_hold_reason, reward_notified_at
+         FROM furim_referrals
+        WHERE introduced_friend_id = ? AND ambassador_friend_id IS NOT NULL AND reward_pending_coupon_id IS NOT NULL`,
+    )
+    .bind(introducedFriendId)
+    .first<PendingReferral>();
+}
+
+/** 予定のクーポンを付ける。1 回だけ true。付いた枚数が上限なら付けない（1 文で数えるので同時に来ても超えない） */
+export async function grantReward(db: D1Database, referralId: string, paymentRef: string): Promise<boolean> {
+  const res = await db
+    .prepare(
+      `UPDATE furim_referrals
+          SET reward_coupon_name = reward_pending_coupon_name, reward_coupon_id = reward_pending_coupon_id, reward_granted_at = ?, reward_granted_ref = ?
+        WHERE id = ? AND reward_pending_coupon_id IS NOT NULL AND reward_granted_at IS NULL AND reward_hold_reason IS NULL
+          AND (SELECT count(*) FROM furim_referrals r WHERE r.affiliate_id = furim_referrals.affiliate_id AND r.reward_coupon_name IS NOT NULL) < ?`,
+    )
+    .bind(jstNow(), paymentRef, referralId, REWARD_COUPON_LIMIT)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
+export async function holdReward(db: D1Database, referralId: string, reason: 'same_card' | 'limit'): Promise<boolean> {
+  const res = await db
+    .prepare('UPDATE furim_referrals SET reward_hold_reason = ? WHERE id = ? AND reward_granted_at IS NULL AND reward_hold_reason IS NULL')
+    .bind(reason, referralId)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
+export async function markRewardNotified(db: D1Database, referralId: string): Promise<void> {
+  await db.prepare('UPDATE furim_referrals SET reward_notified_at = ? WHERE id = ?').bind(jstNow(), referralId).run();
+}
+
+export async function getRewardCouponIds(db: D1Database): Promise<Set<string>> {
+  const res = await db.prepare("SELECT coupon_id FROM furim_coupons WHERE name LIKE 'アンバサダー%引きクーポン'").all<{ coupon_id: string }>();
+  return new Set((res.results ?? []).map((r) => r.coupon_id));
 }

@@ -12,9 +12,8 @@ import {
   countReferrals,
   recordReferral,
   findReferralByIntroduced,
-  findUnappliedReward,
-  markRewardApplied,
 } from './referral-store.js';
+import { referralEnteredText } from './referral-messages.js';
 import { getFriendByLineUserId, getFriendById, getAffiliateByCode, completeFriendActiveScenarios, getScenarioByName, enrollFriendInScenario, jstNow } from '@line-crm/db';
 import { isKeycodeResetRequest } from './bot-routed-message.js';
 
@@ -259,7 +258,7 @@ export async function processReferral(
     return { ok: false, reason: 'invalid_code' };
   }
 
-  // アンバサダー報酬クーポン: 10 枚まで。額はアンバサダーの現サブスク月額（Stripe 実額）で決める
+  // アンバサダー報酬クーポン: 10 枚まで。ここでは予定だけ決め、被紹介者が初めて払ったときに付ける（TB-5625・referral-reward.ts）。額はアンバサダーの現サブスク月額（Stripe 実額）で決める
   let ambassadorCouponName: string | null = null;
   let ambassadorCouponId: string | null = null;
   if (!isPartner && (await countReferrals(targetDb, affiliate.id)).rewarded < REWARD_COUPON_LIMIT) {
@@ -276,8 +275,8 @@ export async function processReferral(
     refCode: opts.refCode ?? (isPartner ? affiliate.code : null),
     source: opts.silent ? 'retry' : opts.replyToken ? 'keyword' : 'url',
     ambassadorPlanName: (ambassadorFriend as { plan_name?: string | null } | null)?.plan_name ?? null,
-    rewardCouponName: ambassadorCouponName,
-    rewardCouponId: ambassadorCouponId,
+    pendingCouponName: ambassadorCouponName,
+    pendingCouponId: ambassadorCouponId,
     introducedCouponId: introducedCouponID,
     trialExtendedDays: 7,
   });
@@ -301,36 +300,8 @@ export async function processReferral(
   await notifyIntroduced([{ type: 'text', text: `友達紹介コードの確認が取れました😆\n\n無料試用期間を1週間追加して、友達登録から3週間ご利用いただけます。\n\n更に月額プランにご登録の際に、初月の利用料が半額になるクーポンを付与させていただきました♪\n\nそれではキーコードを発行して、3週間存分に使いまわして売り上げUPさせてください⭐️` } as never]);
 
   if (ambassadorFriend && ambassadorLineUserId) {
-    const introducedLineDisplayName = introducedFriend.display_name ?? '';
-    let pushText = `【お友達の${introducedLineDisplayName}様があなたの友達紹介コードを入力しました】\n\n`;
-    if (ambassadorCouponName && ambassadorStripeID) {
-      const ambassadorRes = await fetch(`https://api.stripe.com/v1/customers/${ambassadorStripeID}`, {
-        headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
-      }).then(r => r.json()) as { discount?: unknown };
-
-      if (!ambassadorRes.discount) {
-        // 未適用の報酬クーポン（今回分を含む古い順の 1 枚）を Stripe に適用してから適用済みにする
-        const pending = await findUnappliedReward(targetDb, ambassadorFriend.id);
-        if (pending) {
-          const applyRes = await fetch(`https://api.stripe.com/v1/customers/${ambassadorStripeID}`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ coupon: pending.reward_coupon_id }).toString(),
-          });
-          if (applyRes.ok) {
-            await markRewardApplied(targetDb, pending.id);
-            pushText += `それに伴い${pending.reward_coupon_name}を付与いたしましたので、次回以降のお支払い時に自動で適用されます。\n\nリッチメニューの月額会員ページから、次回の支払額についてクーポン値引きが適用されているのを確認してください。`;
-          } else {
-            console.error('[furim] processReferral: 報酬クーポンの Stripe 適用失敗', await applyRes.text());
-          }
-        }
-      } else {
-        pushText += 'すでに以前のクーポンを次回の支払いに適用しているので、今回分のクーポンは未来の支払いに充当されます。';
-      }
-    } else {
-      pushText += '数多くのご紹介のご協力、誠に感謝いたします。';
-    }
-    await lineClient.pushMessage(ambassadorLineUserId, [{ type: 'text', text: pushText } as never]);
+    const text = referralEnteredText(introducedFriend.display_name ?? '', ambassadorStripeID ? ambassadorCouponName : null);
+    await lineClient.pushMessage(ambassadorLineUserId, [{ type: 'text', text } as never]);
   }
 
   // シナリオ切り替え: 通常シナリオを完了させ、Referralシナリオに登録

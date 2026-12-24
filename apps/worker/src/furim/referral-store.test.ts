@@ -63,7 +63,7 @@ describe('getOrCreateAmbassadorAffiliate', () => {
 describe('recordReferral / countReferrals / markRewardApplied', () => {
   it('紹介台帳に 1 行入れて id を返す。被紹介者の UNIQUE 衝突なら null', async () => {
     const { db, writes } = makeDb();
-    const id = await recordReferral(db, { affiliateId: 'aff1', ambassadorFriendId: 'fa', introducedFriendId: 'fi', source: 'keyword', rewardCouponName: 'アンバサダー1500円引きクーポン', rewardCouponId: 'Tb8WoYb4', introducedCouponId: 'IDLf7QBx', trialExtendedDays: 7 });
+    const id = await recordReferral(db, { affiliateId: 'aff1', ambassadorFriendId: 'fa', introducedFriendId: 'fi', source: 'keyword', pendingCouponName: 'アンバサダー1500円引きクーポン', pendingCouponId: 'Tb8WoYb4', introducedCouponId: 'IDLf7QBx', trialExtendedDays: 7 });
     expect(id).toBeTruthy();
     expect(writes[0].sql).toContain('INSERT INTO furim_referrals');
     expect(writes[0].args).toContain('keyword');

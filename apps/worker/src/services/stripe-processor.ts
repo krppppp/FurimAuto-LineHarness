@@ -373,39 +373,21 @@ export async function processStripeEvent(
     let ambassadorCouponApplied = false;
     if (!isNewSubscription && resolvedLineUserId && stripeCustomerId && env.STRIPE_SECRET_KEY) {
       try {
-        const { findUnappliedReward, markRewardApplied } = await import('../furim/referral-store.js');
         const ambFriend = await getFriendByLineUserId(db, resolvedLineUserId);
-        const pending = ambFriend ? await findUnappliedReward(db, ambFriend.id) : null;
-        const ambassadorCouponId = pending?.reward_coupon_id ?? null;
-        if (pending && ambassadorCouponId) {
-          if (subscriptionId) {
-            const { getSubDiscounts, stripeCall, STRIPE_STACK_VERSION } = await import('../routes/plan-builder.js');
-            const existingDiscounts = await getSubDiscounts(env.STRIPE_SECRET_KEY, subscriptionId);
-            const { annualCouponId } = await import('../furim/annual-prepay.js');
-            if (existingDiscounts.some((d) => d.couponId === annualCouponId(env))) {
-              // 年払い中（TB-3929）は積まない。0 円の請求で消えて価値がなくなるため。reward_applied_at は立てずに残し、
-              // 年払いが終わって月払いの請求に戻った最初の継続課金で積まれる
-              console.log('[stripe/invoice] ambassador coupon deferred (annual prepay active):', ambassadorCouponId, subscriptionId);
-            } else if (existingDiscounts.some((d) => d.couponId === ambassadorCouponId)) {
-              console.log('[stripe/invoice] ambassador coupon already stacked:', ambassadorCouponId);
-              await markRewardApplied(db, pending.id);
-            } else {
-              const stackParams: Record<string, string> = {};
-              existingDiscounts.forEach((d, i) => {
-                stackParams[`discounts[${i}][discount]`] = d.discountId;
-              });
-              stackParams[`discounts[${existingDiscounts.length}][coupon]`] = ambassadorCouponId;
-              await stripeCall(env.STRIPE_SECRET_KEY, `subscriptions/${subscriptionId}`, stackParams, 'POST', STRIPE_STACK_VERSION);
-              await markRewardApplied(db, pending.id);
-              ambassadorCouponApplied = true;
-              console.log('[stripe/invoice] ambassador coupon stacked:', ambassadorCouponId, 'onto', subscriptionId);
-            }
-          } else {
-            // サブスクIDが取れない場合のフォールバック（従来動作: 顧客レベル適用）
+        if (ambFriend && subscriptionId) {
+          const { applyNextReward } = await import('../furim/referral-reward.js');
+          const r = await applyNextReward(db, env, { ambassadorFriendId: ambFriend.id, customerId: stripeCustomerId, subscriptionId });
+          ambassadorCouponApplied = r.status === 'applied';
+          if (r.status !== 'none') console.log(`[stripe/invoice] ambassador coupon ${r.status}:`, r.couponId, subscriptionId);
+        } else if (ambFriend) {
+          // サブスクIDが取れない場合のフォールバック（従来動作: 顧客レベル適用）
+          const { findUnappliedReward, markRewardApplied } = await import('../furim/referral-store.js');
+          const pending = await findUnappliedReward(db, ambFriend.id);
+          if (pending) {
             const res = await fetch(`https://api.stripe.com/v1/customers/${stripeCustomerId}`, {
               method: 'POST',
               headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-              body: new URLSearchParams({ coupon: ambassadorCouponId }).toString(),
+              body: new URLSearchParams({ coupon: pending.reward_coupon_id }).toString(),
             });
             if (res.ok) {
               await markRewardApplied(db, pending.id);
@@ -417,6 +399,21 @@ export async function processStripeEvent(
     }
 
     const resolvedFriend = resolvedLineUserId ? await getFriendByLineUserId(db, resolvedLineUserId) : null;
+
+    // 紹介された人の初めての支払い（TB-5625）: 紹介した会員にクーポンを 1 枚付ける。
+    // 失敗しても本人への案内は先に送り切り、最後に throw して sweep の再処理に回す
+    let referralError: unknown = null;
+    if (resolvedFriend && subscriptionId) {
+      try {
+        const { settleReferralOnPayment } = await import('../furim/referral-reward.js');
+        await settleReferralOnPayment(db, env, {
+          introducedFriendId: resolvedFriend.id, introducedCustomerId: stripeCustomerId || null, amountPaid: actualPaidAmount, paymentRef: obj.id, isRetry: opts.isRetry,
+        });
+      } catch (e) {
+        console.error('[stripe/invoice] referral reward failed:', e);
+        referralError = e;
+      }
+    }
 
     // 【2026-08-25に廃止】再処理時の時間窓ガード（automationRanRecently による配信抑制）
     // 二重送信対策として2026-08-04に入れたが、2026-08-18の配信2段階化
@@ -474,6 +471,8 @@ export async function processStripeEvent(
         console.error('[stripe/invoice] annual renewal notice failed:', annualRenewal.lineUserId, e);
       }
     }
+
+    if (referralError) throw new Error(`referral reward incomplete (event=${body.id}); will retry via cron: ${String(referralError)}`);
 
     console.log(`[stripe/invoice] ${billingReason} customer=${stripeCustomerId} lineUserId=${resolvedLineUserId}`);
   }
@@ -652,6 +651,13 @@ export async function processStripeEvent(
         customer: obj.customer ?? null,
         metadata: obj.metadata ?? {},
       });
+      // 月払いの請求が 0 円だった人が年払いを一括で払ったときも、初めての支払いとして数える（TB-5625）
+      if (friendId) {
+        const { settleReferralOnPayment } = await import('../furim/referral-reward.js');
+        await settleReferralOnPayment(db, env, {
+          introducedFriendId: friendId, introducedCustomerId: obj.customer ?? null, amountPaid: obj.amount ?? 0, paymentRef: obj.id, isRetry: opts.isRetry,
+        });
+      }
     } else if (obj.metadata?.purchaseType === 'ticket') {
       const ticketLineUserId = obj.metadata?.lineUserId ?? lineUserId;
       const quantity = parseInt(obj.metadata?.quantity ?? '0', 10);
