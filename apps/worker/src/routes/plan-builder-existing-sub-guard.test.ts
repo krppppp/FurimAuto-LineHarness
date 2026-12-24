@@ -60,7 +60,7 @@ function mockStripe(subs: Array<Record<string, unknown>> | 'error') {
       return subs === 'error' ? json({ error: { message: 'boom' } }, 500) : json({ data: subs });
     }
     if (path.startsWith('subscriptions/')) return json({ discounts: [] });
-    if (path === 'invoices/upcoming') return json({ amount_due: 1234 });
+    if (path === 'invoices/upcoming') return json({ amount_due: 1234, lines: { data: [{ proration: true, period: { start: Number(u.searchParams.get('subscription_proration_date')) } }] } });
     if (path === 'tax_rates') return json({ data: [{ id: 'txr_1', percentage: 10, inclusive: false }] });
     if (path.startsWith('coupons/')) return json({ id: path.slice(8), valid: true });
     if (path.startsWith('customers/')) return json({ id: 'cus_1' });

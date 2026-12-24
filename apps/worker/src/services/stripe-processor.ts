@@ -15,6 +15,8 @@ import { keycodeReissuedMessages } from '../furim/messages.js';
 import { cancellationSurveyMessages } from '../furim/cancellation-reason.js';
 import { upsertFurimCustomer, clearFurimCustomerKeyCode, getFurimCustomerByStripeId, formatJstDateTime, formatJstIso } from '../furim/customer-store.js';
 import { applyPlanBuilderSync, type PlanSyncResult } from '../furim/feature-flags.js';
+import { sumItems } from '../furim/subscription-amount.js';
+import type { SubItem } from '../furim/annual-prepay.js';
 import { fireEvent } from './event-bus.js';
 import { logOutgoing } from '../utils/message-log.js';
 import type { Env } from '../index.js';
@@ -140,15 +142,10 @@ export async function processStripeEvent(
     let subMetadata: Record<string, string> = {};
     if (subscriptionId && env.STRIPE_SECRET_KEY) {
       try {
-        const subRes = await fetch(`https://api.stripe.com/v1/subscriptions/${subscriptionId}`, { headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` } });
+        const subRes = await fetch(`https://api.stripe.com/v1/subscriptions/${subscriptionId}?expand[]=items.data.price.tiers`, { headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` } });
         if (subRes.ok) {
-          const sub = await subRes.json() as { plan?: { nickname?: string; amount?: number }; items?: { data?: Array<{ price?: { unit_amount?: number }; quantity?: number }> }; current_period_start?: number; current_period_end?: number; metadata?: Record<string, string> };
+          const sub = await subRes.json() as { plan?: { nickname?: string; amount?: number }; items?: { data?: SubItem[] }; current_period_start?: number; current_period_end?: number; metadata?: Record<string, string> };
           planName = sub.plan?.nickname ?? '';
-          // サブスク価格＝継続課金の月額総額。plan-builder(複数item)では plan.amount が取れないため
-          // 全item の unit_amount×quantity を合計する。これは差額invoice(アップグレード)でも常に
-          // 「新プランの月額総額」を返す（invoice合計=差額 とは別物）。単一itemのlegacyでも sum=plan.amount。
-          const itemsTotal = (sub.items?.data ?? []).reduce((t, it) => t + (it.price?.unit_amount ?? 0) * (it.quantity ?? 1), 0);
-          subscriptionPrice = itemsTotal || (sub.plan?.amount ?? 0);
           subMetadata = sub.metadata ?? {};
           // 開始日時は素のJST。以前は旧仕様に合わせて+15分していたが、シートの時刻が
           // Stripeの実際の更新時刻と一致せず、調査のたびに15分の謎として現れていたため外した
@@ -168,6 +165,12 @@ export async function processStripeEvent(
             subscriptionEndAt = formatJstIso(sub.current_period_end * 1000 + endBufferMs);
             subscriptionEndDateTime = formatJstDateTime(sub.current_period_end * 1000 + endBufferMs);
           }
+          // 金額が読めなくても有効期限は残るよう、日時のあとに計算する。
+          // サブスク価格＝継続課金の月額総額。plan-builder(複数item)では plan.amount が取れないため
+          // 全item の金額（段階料金の巡回オプションを含む）を合計する。これは差額invoice(アップグレード)でも常に
+          // 「新プランの月額総額」を返す（invoice合計=差額 とは別物）。単一itemのlegacyでも sum=plan.amount。
+          const itemsTotal = sumItems(sub.items?.data ?? []);
+          subscriptionPrice = itemsTotal || (sub.plan?.amount ?? 0);
         }
       } catch (e) { console.error('[stripe/invoice] subscriptions.retrieve failed:', e); }
     }

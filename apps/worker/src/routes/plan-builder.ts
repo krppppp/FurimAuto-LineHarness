@@ -1,7 +1,10 @@
 import { Hono } from 'hono';
 import { getFriendByLineUserId, jstNow } from '@line-crm/db';
 import type { Context } from 'hono';
+import { applyMessageLine, confirmText, type TodayCharge } from '../furim/plan-change-text.js';
 import { loadFurimMaster } from '../furim/feature-flags.js';
+import { fetchItemsGross } from '../furim/subscription-amount.js';
+import type { SubItem } from '../furim/annual-prepay.js';
 import type { Env } from '../index.js';
 
 // 機能マスタ・パッケージマスタ（D1 furim_master・管理画面のマスタ編集）を単一ソースとする
@@ -547,7 +550,10 @@ planBuilder.get('/plan-builder/current', async (c) => {
   });
 });
 
-// プラン変更時の差額（日割り）をStripeのupcoming invoiceプレビューで確定額として取得する
+// JPY の最低請求額。これ未満の差額は Stripe がその日に請求せず、顧客の残高に積んで次回の請求に足す
+const MIN_CHARGE_JPY = 50;
+
+// プラン変更を確定した日に請求される額（日割り差額）を、Stripeのupcoming invoiceプレビューで取得する
 export async function previewPlanChange(
   secretKey: string,
   sub: Record<string, unknown>,
@@ -556,7 +562,7 @@ export async function previewPlanChange(
   // 変更後に効くdiscount一式（実更新と同じ指定にすることでプレビュー=実請求が一致する）。
   // スタック中のサブスクにcoupon=は使えないため必ずdiscounts配列で渡す
   discountsSpec?: Array<{ coupon?: string; discount?: string }>,
-): Promise<{ amountDueNow: number }> {
+): Promise<TodayCharge> {
   const params: Record<string, string> = {
     customer: String(sub.customer),
     subscription: String(sub.id),
@@ -569,7 +575,10 @@ export async function previewPlanChange(
       else if (d.discount) params[`discounts[${i}][discount]`] = d.discount;
     });
   } else if (discountsSpec) {
-    params['discounts'] = ''; // 明示的に全割引なしでプレビュー
+    // サブスク側の割引が無くなると、実更新では顧客側の割引（あれば）が効く。空で送ると顧客側も無視されるため明示する
+    const customer = (await stripeCall(secretKey, `customers/${sub.customer}`, undefined, 'GET')) as { discount?: { id: string } | null };
+    if (customer.discount) params['discounts[0][discount]'] = customer.discount.id;
+    else params['discounts'] = '';
   }
   const items = (sub as { items: { data: Array<{ id: string }> } }).items.data;
   items.forEach((it, i) => {
@@ -581,8 +590,15 @@ export async function previewPlanChange(
     params[`subscription_items[${idx}][price]`] = it.price;
     params[`subscription_items[${idx}][quantity]`] = String(it.quantity);
   });
-  const upcoming = (await stripeCall(secretKey, 'invoices/upcoming', params, 'GET')) as unknown as { amount_due: number };
-  return { amountDueNow: Math.max(0, upcoming.amount_due ?? 0) };
+  const upcoming = (await stripeCall(secretKey, 'invoices/upcoming', params, 'GET')) as unknown as {
+    amount_due: number;
+    lines: { data: Array<{ proration: boolean; period: { start: number } }> };
+  };
+  // 品目も数量も変わらない変更（サイトの入れ替えだけ）では、その日の請求書は作られず、次回更新の請求書が返る（TB-5828）。
+  // この変更で生じた日割りの行がある請求書だけが、その日に請求されるもの
+  const chargedToday = upcoming.lines.data.some((l) => l.proration && l.period.start === prorationDate);
+  const due = chargedToday ? Math.max(0, upcoming.amount_due) : 0;
+  return due < MIN_CHARGE_JPY ? { amountDueNow: 0, carryOver: due } : { amountDueNow: due, carryOver: 0 };
 }
 
 // 選択内容→Stripeのitems配列（migrate/変更共用のロジックと同等）
@@ -634,18 +650,17 @@ planBuilder.post('/plan-builder/intent', async (c) => {
       const subObj = existing.sub as {
         id: string;
         current_period_end: number;
-        items: { data: Array<{ price: { unit_amount?: number }; quantity?: number }> };
+        items: { data: SubItem[] };
       };
       const curDiscounts = await getSubDiscounts(c.env.STRIPE_SECRET_KEY, subObj.id);
       const foreverOff = curDiscounts.filter((d) => d.duration === 'forever').reduce((t, d) => t + d.amountOff, 0);
-      const currentTotal =
-        subObj.items.data.reduce((t, i) => t + (i.price.unit_amount ?? 0) * (i.quantity ?? 1), 0) - foreverOff;
+      const currentTotal = (await fetchItemsGross(subObj.items.data, c.env.STRIPE_SECRET_KEY)) - foreverOff;
       const kind = sel.total < currentTotal ? 'downgrade' : 'upgrade';
 
       const newItems = buildItemsFromSelection(sel);
       const prorationDate = Math.floor(Date.now() / 1000);
       // ダウングレードは決済なし・次回更新日切替のため差額プレビュー不要
-      let preview = { amountDueNow: 0 };
+      let preview: TodayCharge = { amountDueNow: 0 };
       if (kind === 'upgrade') {
         // 実更新(plan-change.ts)と同じdiscount構成でプレビューする: 非comboのforever保持 + 新combo
         // （once系は差額invoiceに効かせず変更後に付け直すため、プレビューにも含めない）
@@ -670,6 +685,7 @@ planBuilder.post('/plan-builder/intent', async (c) => {
           subscriptionId: existing.sub.id,
           prorationDate,
           amountDueNow: preview.amountDueNow,
+          carryOver: preview.carryOver,
           effectiveDate,
           packages: body.packages ?? [],
           features: body.features ?? [],
@@ -686,7 +702,7 @@ planBuilder.post('/plan-builder/intent', async (c) => {
         '────────────',
         `新しい月額合計 ${sel.total.toLocaleString('ja-JP')}円（税抜）`,
         kind === 'upgrade'
-          ? `本日のお支払い ${preview.amountDueNow.toLocaleString('ja-JP')}円（残り期間の日割り差額・税込）`
+          ? applyMessageLine(preview)
           : `本日のお支払いなし（次回更新日 ${effectiveDateText} から新プランに切り替わります）`,
       ].join('\n');
 
@@ -694,7 +710,7 @@ planBuilder.post('/plan-builder/intent', async (c) => {
         success: true,
         code,
         message,
-        change: { kind, amountDueNow: preview.amountDueNow, nextTotal: sel.total, effectiveDateText },
+        change: { kind, amountDueNow: preview.amountDueNow, nextTotal: sel.total, effectiveDateText, confirmText: confirmText(preview, sel.total) },
       });
     }
 
@@ -1499,9 +1515,7 @@ if (checkoutBtnEl) checkoutBtnEl.addEventListener('click', async () => {
           '次回更新日（' + data.change.effectiveDateText + '）から新しいプランに切り替わります。\\n' +
           '新しい月額（税抜）: ' + calc().total.toLocaleString('ja-JP') + '円\\n\\n' +
           'この内容でプラン変更を予約しますか？'
-        : '本日のお支払い（残り期間の日割り差額・税込）: ' + Number(data.change.amountDueNow || 0).toLocaleString('ja-JP') + '円\\n' +
-          '新しい月額（次回更新から・税抜）: ' + calc().total.toLocaleString('ja-JP') + '円\\n\\n' +
-          'この内容でプラン変更を実行しますか？';
+        : data.change.confirmText;
       const ok = window.confirm(confirmText);
       if (!ok) {
         btn.disabled = false;
