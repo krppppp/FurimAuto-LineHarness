@@ -60,7 +60,8 @@ function mockStripe(items: unknown[], discounts: Disc[] = [], opts: { priceStatu
     if (path === 'subscriptions') return json({ data: [sub], has_more: false });
     if (path.startsWith('subscriptions/')) return json({ ...sub, discounts });
     if (path === 'prices/price_amc') return json({ id: 'price_amc', unit_amount: null, billing_scheme: 'tiered', ...(u.searchParams.get('expand[]') === 'tiers' ? { tiers: TIERS } : {}) }, opts.priceStatus ?? 200);
-    if (path === 'invoices/upcoming') return json({ amount_due: 1234 });
+    if (path === 'invoices/upcoming') return json({ amount_due: 1234, lines: { data: [{ proration: true, period: { start: Number(u.searchParams.get('subscription_proration_date')) } }] } });
+    if (path === 'customers/cus_1') return json({ id: 'cus_1', discount: null });
     if (path.startsWith('coupons/')) return json({ id: path.slice(8), valid: true });
     return json({ error: { message: `unexpected ${path}` } }, 404);
   }));
