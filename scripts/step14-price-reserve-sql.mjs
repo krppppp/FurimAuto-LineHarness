@@ -36,8 +36,8 @@ const ENVS = {
   dev: { stepId: 'b25c7fb1-a56c-4618-8f2d-be70dc4ca747', origin: 'https://line-harness.furimuato.workers.dev' },
 };
 
-const text = (t, extra = {}) => ({ type: 'text', text: t, size: 'sm', color: '#333333', wrap: true, lineSpacing: '6px', ...extra });
-const box = (contents, extra = {}) => ({ type: 'box', layout: 'vertical', spacing: 'lg', contents, ...extra });
+export const text = (t, extra = {}) => ({ type: 'text', text: t, size: 'sm', color: '#333333', wrap: true, lineSpacing: '6px', ...extra });
+export const box = (contents, extra = {}) => ({ type: 'box', layout: 'vertical', spacing: 'lg', contents, ...extra });
 
 export function buildFlex(uri, t = TEXT) {
   return {

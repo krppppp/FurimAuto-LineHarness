@@ -1,4 +1,4 @@
--- ステップ配信の 1 通を、条件に合う人だけ別の文に入れ替える（TB-5668）。対象のステップは furim/step-swap.ts の SWAP_STEP_IDS。
+-- ステップ配信の 1 通を、条件に合う人だけ別の文に入れ替える（TB-5668）。対象のステップは furim/step-swap.ts の SWAP_STEPS。
 -- 止める・始めるは furim_step_swaps.enabled の 1 か所（0=止める。行が無いときも止まっている＝今の通を送る）。
 CREATE TABLE IF NOT EXISTS furim_step_swaps (
   step_id         TEXT PRIMARY KEY,

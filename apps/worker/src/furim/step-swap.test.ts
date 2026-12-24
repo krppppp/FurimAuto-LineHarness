@@ -6,21 +6,25 @@ import type { LineClient } from '@line-crm/line-sdk';
 import { processStepDeliveries } from '../services/step-delivery.js';
 // @ts-expect-error 型定義の無い mjs
 import { buildSql, TEXT } from '../../../../scripts/step14-price-reserve-sql.mjs';
+// @ts-expect-error 型定義の無い mjs
+import { buildSql as buildDay1Sql, IMAGE, TEXT as DAY1_TEXT } from '../../../../scripts/step2-first-run-sql.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 const read = (p: string) => readFileSync(fileURLToPath(new URL(`../../../../packages/db/${p}`, import.meta.url).href), 'utf8');
 
 const STEP = '28b01035-9411-43d9-a0e0-6f02b80b2d22';
+const DAY1_STEP = '4891d8a3-5726-41fa-8849-3fa69ffec0e6';
+const WORKER_URL = 'https://line-harness-prod.furimuato.workers.dev';
 const NOW = new Date('2027-01-10T09:01:00+09:00');
 const BASE = { type: 'flex', altText: '今の通', contents: { type: 'bubble', body: { type: 'box', layout: 'vertical', contents: [{ type: 'text', text: '今の通' }] } } };
 const SWAP_ALT = TEXT.altText as string;
 
-function setup(opts: { enabled?: number | null; content?: string; customer?: Record<string, unknown> | null; stepId?: string } = {}) {
+function setup(opts: { enabled?: number | null; content?: string; customer?: Record<string, unknown> | null; stepId?: string; day1?: boolean } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = OFF');
   const schema = read('schema.sql');
   const table = (sql: string, name: string) => sql.match(new RegExp(`CREATE TABLE IF NOT EXISTS ${name} \\([\\s\\S]*?\\n\\);`))![0];
-  for (const t of ['scenarios', 'scenario_steps', 'friend_scenarios', 'messages_log', 'tags', 'friend_tags']) sqlite.exec(table(schema, t));
+  for (const t of ['scenarios', 'scenario_steps', 'friend_scenarios', 'messages_log', 'tags', 'friend_tags', 'account_settings']) sqlite.exec(table(schema, t));
   const add = (t: string, col: string) => {
     const has = (sqlite.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).some((c) => c.name === col);
     if (!has) sqlite.exec(`ALTER TABLE ${t} ADD COLUMN ${col}`);
@@ -35,18 +39,23 @@ function setup(opts: { enabled?: number | null; content?: string; customer?: Rec
   sqlite.exec(read('migrations/097_furim_step_swap.sql'));
 
   sqlite.exec("INSERT INTO scenarios (id, name, trigger_type, is_active, delivery_mode) VALUES ('s', '統合版', 'manual', 1, 'elapsed')");
-  const step = sqlite.prepare("INSERT INTO scenario_steps (id, scenario_id, step_order, message_type, message_content, offset_days, delivery_time) VALUES (?, 's', ?, 'flex', ?, ?, '09:00')");
-  step.run('st13', 13, JSON.stringify(BASE), 7);
-  step.run(opts.stepId ?? STEP, 14, JSON.stringify(BASE), 8);
-  step.run('st15', 15, JSON.stringify(BASE), 9);
+  const step = sqlite.prepare("INSERT INTO scenario_steps (id, scenario_id, step_order, message_type, message_content, offset_days, delivery_time) VALUES (?, 's', ?, 'flex', ?, ?, ?)");
+  const base = JSON.stringify(BASE);
+  step.run('st1', 1, base, 1, '09:00');
+  step.run(DAY1_STEP, 2, base, 1, '13:00');
+  step.run('st3', 3, base, 2, '09:00');
+  step.run('st13', 13, base, 7, '09:00');
+  step.run(opts.stepId ?? STEP, 14, base, 8, '09:00');
+  step.run('st15', 15, base, 9, '09:00');
   sqlite.exec("INSERT INTO friends VALUES ('f1', 'U1', '名前', NULL, NULL, 1, '{}')");
   sqlite.exec("INSERT INTO friend_scenarios (id, friend_id, scenario_id, current_step_order, status, started_at, next_delivery_at) VALUES ('fs1', 'f1', 's', 13, 'active', '2027-01-02T12:00:00.000+09:00', '2027-01-10T09:00:00.000+09:00')");
+  if (opts.day1) sqlite.exec("UPDATE friend_scenarios SET current_step_order = 1, started_at = '2027-01-09T12:00:00.000+09:00', next_delivery_at = '2027-01-10T13:00:00.000+09:00'");
   if (opts.customer !== null) {
     const c = { key_code: '2weektrial_x', device_activated: 1, subscription_end_at: '2027-01-16T12:00:00+09:00', plan_label: null, subscription_id: null, survey_answer: 'YouTube', ...opts.customer };
     sqlite.prepare("INSERT INTO furim_customers (line_user_id, key_code, device_activated, subscription_end_at, plan_label, subscription_id, survey_answer, created_at, updated_at) VALUES ('U1', ?, ?, ?, ?, ?, ?, 'x', 'x')").run(...(Object.values(c) as never[]));
   }
   if (opts.enabled !== null) {
-    sqlite.exec(buildSql('prod', 'abc1234'));
+    sqlite.exec(opts.day1 ? buildDay1Sql('prod', 'abc1234') : buildSql('prod', 'abc1234'));
     sqlite.prepare('UPDATE furim_step_swaps SET enabled = ?').run(opts.enabled ?? 1);
     if (opts.content !== undefined) sqlite.prepare('UPDATE furim_step_swaps SET message_content = ?').run(opts.content);
   }
@@ -79,7 +88,7 @@ function setup(opts: { enabled?: number | null; content?: string; customer?: Rec
       line.after?.();
     },
   } as unknown as LineClient;
-  const run = () => processStepDeliveries({ prepare } as unknown as D1Database, client);
+  const run = () => processStepDeliveries({ prepare } as unknown as D1Database, client, opts.day1 ? WORKER_URL : undefined);
   const log = (n: number, options: string | null = '{"m_relist":true}') => {
     for (let i = 0; i < n; i++) sqlite.prepare("INSERT INTO furim_execution_logs (id, line_user_id, options, dedupe_key, payload, created_at) VALUES (?, 'U1', ?, ?, '{}', 'x')").run(crypto.randomUUID(), options, crypto.randomUUID());
   };
@@ -201,6 +210,54 @@ describe('8 日後の通の入れ替え', () => {
     await t.run();
     expect(t.calls).toEqual([{ alt: '今の通', key: undefined }]);
     expect(t.sqls.some((s) => s.includes('furim_step_swap'))).toBe(false);
+  });
+});
+
+describe('翌日 13:00 の通の入れ替え', () => {
+  const NEXT_DAY1 = { o: 2, status: 'active', h: '2027-01-11T09' };
+  beforeEach(() => vi.setSystemTime(new Date('2027-01-10T13:01:00+09:00')));
+
+  it('まだ 0 回の人には新しい文だけが届き、画像の URL は書き換わらず、次の日へ進む', async () => {
+    const t = setup({ day1: true });
+    await t.run();
+    expect(t.delivered).toEqual([DAY1_TEXT.altText]);
+    expect(t.record()).toEqual([{ variant: 'swap', reason: 'match', sent: 1 }]);
+    expect(t.progress()).toEqual(NEXT_DAY1);
+    const logged = t.sqlite.prepare('SELECT scenario_step_id s, content c FROM messages_log').all() as Array<{ s: string; c: string }>;
+    expect(logged.map((l) => l.s)).toEqual([DAY1_STEP]);
+    expect(logged[0].c.split(IMAGE)).toHaveLength(3);
+    expect(logged[0].c.match(/\/t\/[^"]*/g)).toEqual(['/t/abc1234?f=f1']);
+    await t.run();
+    expect(t.delivered).toHaveLength(1);
+  });
+
+  it('1 回でも動かした人には今の通だけが届く', async () => {
+    const t = setup({ day1: true });
+    t.log(1);
+    await t.run();
+    expect(t.delivered).toEqual(['今の通']);
+    expect(t.record()).toEqual([{ variant: 'base', reason: 'used', sent: 1 }]);
+    expect(t.progress()).toEqual(NEXT_DAY1);
+  });
+
+  it.each([
+    ['読み取りに失敗した', {}, /FROM furim_execution_logs/, 'error'],
+    ['顧客の行が無い', { customer: null }, null, 'no_customer'],
+    ['キーコードを有効にしていない', { customer: { device_activated: 0 } }, null, 'key_inactive'],
+    ['有料プランに入っている', { customer: { plan_label: 'PBプラン:x' } }, null, 'paid'],
+  ])('%s人には今の通だけが届く', async (_n, opts, fail, reason) => {
+    const t = setup({ day1: true, ...opts });
+    if (fail) t.failOn.push(fail);
+    await t.run();
+    expect(t.delivered).toEqual(['今の通']);
+    expect(t.record()).toEqual([{ variant: 'base', reason, sent: 1 }]);
+    expect(t.progress()).toEqual(NEXT_DAY1);
+  });
+
+  it('止めているときは 0 回の人にも今の通だけが届く', async () => {
+    const t = setup({ day1: true, enabled: 0 });
+    await t.run();
+    expect([t.delivered, t.record(), t.progress()]).toEqual([['今の通'], [], NEXT_DAY1]);
   });
 });
 

@@ -16,7 +16,7 @@ import type { LineClient } from '@line-crm/line-sdk';
 import type { Message } from '@line-crm/line-sdk';
 import { jitterDeliveryTime, addJitter, sleep } from './stealth.js';
 import { isIgnoredFriend } from '../furim/ignored-friend.js';
-import { SWAP_STEP_IDS, markSwapSent, recordBase, resolveStepSwap } from '../furim/step-swap.js';
+import { SWAP_STEPS, markSwapSent, recordBase, resolveStepSwap } from '../furim/step-swap.js';
 
 /**
  * Replace template variables in message content.
@@ -257,7 +257,7 @@ async function processSingleDelivery(
   const friendAccountId = (friend as unknown as Record<string, string | null>).line_account_id;
 
   // furim: 対象の 1 通だけ、条件に合う人には別の文を送る（furim/step-swap.ts）。それ以外のステップでは null
-  const swapStep = bundleSteps.find((s) => SWAP_STEP_IDS.has(s.id));
+  const swapStep = bundleSteps.find((s) => SWAP_STEPS.has(s.id));
   const swapTarget = swapStep && { friendScenarioId: fs.id, stepId: swapStep.id, friendId: friend.id, lineUserId: friend.line_user_id };
   const swap = swapTarget ? await resolveStepSwap(db, swapTarget) : null;
 
@@ -272,9 +272,12 @@ async function processSingleDelivery(
     let trackedContent = expandedContent;
     if (workerUrl) {
       const { autoTrackContent, appendFriendToTrackedLinks } = await import('./auto-track.js');
-      const tracked = await autoTrackContent(db, resolved.messageType, expandedContent, workerUrl, {
-        lineAccountId: friendAccountId ?? null,
-      });
+      // 入れ替える文は計測リンクを最初から持つ。自動の書き換えに通すと画像の URL まで /t/ になり、表示がクリックに数えられる
+      const tracked = swapContent
+        ? { messageType: resolved.messageType, content: expandedContent }
+        : await autoTrackContent(db, resolved.messageType, expandedContent, workerUrl, {
+            lineAccountId: friendAccountId ?? null,
+          });
       trackedType = tracked.messageType;
       // Per-friend push → bake f=<friendId> into /t links so clicks attribute
       // without the LIFF identification hop (no consent screen on first tap).
