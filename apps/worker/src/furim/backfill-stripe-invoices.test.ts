@@ -160,6 +160,19 @@ describe('invoiceToPaymentValues', () => {
     const row = Object.fromEntries(PAYMENT_COLUMNS.map((c, i) => [c, v[i]]));
     expect(row).toMatchObject({ subscription_id: 'sub_old', plan_name: 'PBプラン:premium+mRelist', subscription_price: 5000, tax_amount: 45, price_excl_tax: 455, customer_email: null });
   });
+
+  it('巡回オプション（段階料金）も subscription_price に入れる（TB-5815）', () => {
+    const tiers = [{ up_to: 2, flat_amount: 2980, unit_amount: null }, { up_to: null, flat_amount: null, unit_amount: 1980 }];
+    const sub: StripeSubscription = { items: { data: [{ price: { unit_amount: 8980 }, quantity: 1 }, { price: { id: 'price_amc', unit_amount: null, billing_scheme: 'tiered', tiers }, quantity: 3 }] } };
+    const v = invoiceToPaymentValues(inv('in_t', 'cus_a', 1100), sub, U1, NOW);
+    expect(v[PAYMENT_COLUMNS.indexOf('subscription_price')]).toBe(13940);
+  });
+
+  it('契約は tiers を展開して読む', async () => {
+    const f = vi.fn(async () => new Response('{}'));
+    await makeStripeApi('sk', f as never).getSubscription('sub_1');
+    expect(String((f.mock.calls as unknown[][])[0][0])).toBe('https://api.stripe.com/v1/subscriptions/sub_1?expand[]=items.data.price.tiers');
+  });
 });
 
 describe('parseSince', () => {
