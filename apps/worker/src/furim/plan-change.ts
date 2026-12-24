@@ -1,5 +1,6 @@
 import type { LineClient } from '@line-crm/line-sdk';
 import { jstNow } from '@line-crm/db';
+import { doneText } from './plan-change-text.js';
 import {
   resolvePlanSelection,
   buildItemsFromSelection,
@@ -66,6 +67,7 @@ export async function handlePlanChangeMessage(
       subscriptionId: string;
       prorationDate: number;
       amountDueNow: number;
+      carryOver?: number;
       effectiveDate?: number;
       packages: string[];
       features: string[];
@@ -318,7 +320,7 @@ export async function handlePlanChangeMessage(
               { type: 'separator' },
               {
                 type: 'text',
-                text: `本日、残り期間の日割り差額 ${payload.amountDueNow.toLocaleString('ja-JP')}円（税込）をご登録のカードに請求いたします。次回更新日からは新しい月額でのご請求となります。請求日は変わりません。`,
+                text: doneText(payload),
                 size: 'xs',
                 color: '#888888',
                 wrap: true,

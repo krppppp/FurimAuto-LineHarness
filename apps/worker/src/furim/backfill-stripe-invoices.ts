@@ -1,5 +1,7 @@
 import { toJstString } from '@line-crm/db';
 import { formatJstIso } from './customer-store.js';
+import { sumItems } from './subscription-amount.js';
+import type { SubItem } from './annual-prepay.js';
 
 export const BACKFILL_INVOICES_STAFF_NAME = 'system:backfill-stripe-invoices';
 export const FIX_SHARED_STAFF_NAME = 'system:fix-shared-customers';
@@ -39,7 +41,7 @@ export type StripeListInvoice = {
 
 export type StripeSubscription = {
   plan?: { nickname?: string | null; amount?: number | null } | null;
-  items?: { data?: Array<{ price?: { unit_amount?: number | null }; quantity?: number | null }> };
+  items?: { data?: Array<{ price?: SubItem['price']; quantity?: number | null }> };
   metadata?: Record<string, string>;
 };
 
@@ -72,7 +74,7 @@ export function makeStripeApi(secretKey: string, fetchImpl: typeof fetch = fetch
       return { data: body.data ?? [], has_more: body.has_more === true };
     },
     async getSubscription(id) {
-      const res = await get(`subscriptions/${encodeURIComponent(id)}`);
+      const res = await get(`subscriptions/${encodeURIComponent(id)}?expand[]=items.data.price.tiers`);
       if (!res.ok) return null;
       return (await res.json()) as StripeSubscription;
     },
@@ -96,7 +98,7 @@ export function invoiceToPaymentValues(inv: StripeListInvoice, sub: StripeSubscr
   const subscriptionId = idOf(inv.subscription) || idOf(inv.parent?.subscription_details?.subscription);
   let planName = sub?.plan?.nickname ?? '';
   if (!planName && sub?.metadata?.source === 'plan-builder') planName = 'PBプラン:' + [sub.metadata.packages ?? '', sub.metadata.features].filter(Boolean).join('+');
-  const itemsTotal = (sub?.items?.data ?? []).reduce((t, it) => t + (it.price?.unit_amount ?? 0) * (it.quantity ?? 1), 0);
+  const itemsTotal = sumItems(sub?.items?.data ?? []);
   const subscriptionPrice = itemsTotal || (sub?.plan?.amount ?? 0);
   const discountAmount = (inv.total_discount_amounts ?? []).reduce((t, d) => t + (d.amount ?? 0), 0);
   const taxAmount = inv.tax ?? (inv.total_taxes ?? []).reduce((t, x) => t + (x.amount ?? 0), 0);

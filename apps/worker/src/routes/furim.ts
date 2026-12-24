@@ -482,7 +482,7 @@ furim.post('/api/furim/migrate-subscriptions', async (c) => {
     const featByKey = Object.fromEntries(master.features.map((f) => [f.feature_key, f]));
 
     // 全activeサブスクをページング取得
-    type SubItem = { id: string; quantity?: number; price?: { id: string; unit_amount?: number; nickname?: string | null } };
+    type SubItem = { id: string; quantity?: number; price?: { id: string; unit_amount?: number; billing_scheme?: string; nickname?: string | null } };
     type Sub = { id: string; customer: string; metadata?: Record<string, string>; items: { data: SubItem[] }; plan?: { nickname?: string | null } };
     const subs: Sub[] = [];
     let startingAfter: string | undefined;
@@ -496,6 +496,8 @@ furim.post('/api/furim/migrate-subscriptions', async (c) => {
       startingAfter = page.data[page.data.length - 1].id;
     }
 
+    const { fetchItemsGross } = await import('../furim/subscription-amount.js');
+    const tierCache: Parameters<typeof fetchItemsGross>[2] = new Map();
     const report: Array<Record<string, unknown>> = [];
     let migrated = 0;
     const maxExecute = 15; // サブリクエスト上限対策。移行済みはskip-pbになるので再実行で続きから進む
@@ -506,7 +508,7 @@ furim.post('/api/furim/migrate-subscriptions', async (c) => {
       const forceTarget = Boolean(body.onlySubscriptionId && body.forceNickname && sub.id === body.onlySubscriptionId);
       if (sub.metadata?.source === 'plan-builder' && !forceTarget) {
         row.status = 'skip-pb';
-        row.oldAmount = sub.items.data.reduce((sum, it) => sum + (it.price?.unit_amount ?? 0) * (it.quantity ?? 1), 0);
+        row.oldAmount = await fetchItemsGross(sub.items.data, secretKey, tierCache);
         if (sub.metadata?.migratedFrom) row.migratedFrom = sub.metadata.migratedFrom;
         report.push(row);
         continue;
@@ -517,7 +519,7 @@ furim.post('/api/furim/migrate-subscriptions', async (c) => {
         sub.plan?.nickname ||
         '';
       row.nickname = nickname;
-      row.oldAmount = sub.items.data.reduce((sum, it) => sum + (it.price?.unit_amount ?? 0) * (it.quantity ?? 1), 0);
+      row.oldAmount = await fetchItemsGross(sub.items.data, secretKey, tierCache);
 
       const entry = nickname ? mapping[nickname] : undefined;
       if (!entry) { row.status = 'unmapped'; report.push(row); continue; }

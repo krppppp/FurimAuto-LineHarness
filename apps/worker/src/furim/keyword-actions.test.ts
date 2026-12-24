@@ -69,14 +69,20 @@ const beforeEnv = { STRIPE_SECRET_KEY: 'sk_test' };
 const FROM = '2026-01-01T00:00:00+09:00';
 const env = { ...beforeEnv, FURIM_REFERRAL_FIRST_PAYMENT_FROM: FROM };
 
-function stubStripe(opts: { monthly?: number | null; subscriptionsDown?: boolean; ambassadorDiscount?: boolean } = {}) {
+function stubStripe(opts: { monthly?: number | null; tieredSites?: number; subscriptionsDown?: boolean; ambassadorDiscount?: boolean } = {}) {
   const calls: Array<{ url: string; body?: string; method?: string }> = [];
   const fetchStub = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
     calls.push({ url, body: init?.body, method: init?.method });
     if (/\/v1\/subscriptions\?customer=/.test(url)) {
       if (opts.subscriptionsDown) return { ok: false, status: 500, json: async () => ({}) };
       if (opts.monthly === null) return { ok: true, json: async () => ({ data: [] }) };
-      return { ok: true, json: async () => ({ data: [{ items: { data: [{ price: { unit_amount: opts.monthly ?? 5980 }, quantity: 1 }] } }] }) };
+      return { ok: true, json: async () => ({ data: [{ items: { data: [
+        { price: { unit_amount: opts.monthly ?? 5980 }, quantity: 1 },
+        ...(opts.tieredSites ? [{ price: { id: 'price_amc', unit_amount: null, billing_scheme: 'tiered' }, quantity: opts.tieredSites }] : []),
+      ] } }] }) };
+    }
+    if (/\/v1\/prices\/price_amc\?expand\[\]=tiers$/.test(url)) {
+      return { ok: true, json: async () => ({ tiers: [{ up_to: 2, flat_amount: 2980 }, { up_to: null, unit_amount: 1980 }] }) };
     }
     if (opts.ambassadorDiscount && /\/v1\/customers\/cus_amb$/.test(url) && !init?.method) return { ok: true, json: async () => ({ discount: { id: 'x' } }) };
     return { ok: true, json: async () => ({}), text: async () => '' };
@@ -163,6 +169,16 @@ describe('processReferral（D1 だけで完結・Capsec #244）', () => {
     const { db } = makeReferralDb({ ambassador: { id: 'friend1', line_user_id: 'Uintroduced', display_name: '太郎', plan_name: null, metadata: '{}' } });
     const result = await processReferral(client as never, 'Uintroduced', 'AMB12345', env, db as never, {});
     expect(result).toEqual({ ok: false, reason: 'self_referral' });
+  });
+
+  it('紹介者の月額に巡回オプション（段階料金）も入れて報酬クーポンの帯を決める（TB-5815）', async () => {
+    stubStripe({ monthly: 5980, tieredSites: 2 });
+    const { db, writes } = makeReferralDb({ coupons: { 'お友達紹介初回月額プラン半額クーポン': 'IDLf7QBx', 'アンバサダー3000円引きクーポン': 'c3000' } });
+
+    await processReferral(makeClient() as never, 'Uintroduced', 'AMB12345', env, db as never, { replyToken: 'rt' });
+
+    const insert = writes.find((w) => /INSERT INTO furim_referrals/.test(w.sql));
+    expect(insert?.args).toContain('アンバサダー3000円引きクーポン'); // 5980 + 2980 = 8960 円
   });
 
   it('成立: 台帳に記録 → 被紹介者に半額クーポン → 期限 +7 日（D1）→ 2 通の通知。紹介した会員のクーポンは予定だけで、まだ付けない（TB-5625）', async () => {

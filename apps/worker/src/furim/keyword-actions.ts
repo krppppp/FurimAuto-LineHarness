@@ -22,6 +22,8 @@ import {
 import { referralConfirmedText, referralEnteredText } from './referral-messages.js';
 import { getFriendByLineUserId, getFriendById, getAffiliateByCode, completeFriendActiveScenarios, getScenarioByName, enrollFriendInScenario, jstNow } from '@line-crm/db';
 import { isKeycodeResetRequest } from './bot-routed-message.js';
+import { fetchItemsGross } from './subscription-amount.js';
+import type { SubItem } from './annual-prepay.js';
 
 // seed-furimauto-all-scenarios.mjs v2 の命名と一致させること（旧統合7本命名だと見つからず切替が空振りする）
 const REFERRAL_SCENARIO_NAME = 'FurimAuto 紹介 ステップ配信（セグメント1: アンケート未回答）';
@@ -57,10 +59,10 @@ async function resolveAmbassadorCouponName(ambassadorCode: string, env: KeywordA
     }).then((r) => {
       if (!r.ok) throw new Error(`Stripe subscriptions ${r.status}`);
       return r.json();
-    }) as { data?: Array<{ items?: { data?: Array<{ price?: { unit_amount?: number }; quantity?: number }> } }> };
+    }) as { data?: Array<{ items?: { data?: SubItem[] } }> };
     const sub = res.data?.[0];
     if (!sub) return null;
-    const monthly = (sub.items?.data ?? []).reduce((t, it) => t + (it.price?.unit_amount ?? 0) * (it.quantity ?? 1), 0);
+    const monthly = await fetchItemsGross(sub.items?.data ?? [], env.STRIPE_SECRET_KEY);
     return ambassadorCouponNameFromPrice(monthly);
   } catch (err) {
     console.error('[furim] resolveAmbassadorCouponName failed:', err);
