@@ -153,6 +153,8 @@ export type Env = {
     // アンバサダー紹介offer の id（環境ごとに別値）。ref がこの offer の affiliate_link
     // なら紹介URL経由の紹介成立処理を走らせる。未設定なら URL経由紹介は静かに無効。
     FURIM_AMBASSADOR_OFFER_ID?: string;
+    // 紹介した会員のクーポンを「初めての支払い」で付け始める日時（furim/referral-store.ts）。未設定なら登録した時点で付ける
+    FURIM_REFERRAL_FIRST_PAYMENT_FROM?: string;
     // コピー出品チケット決済 LIFF と単価別 PriceID（furim/ticket-checkout.ts。環境ごとに別値）
     FURIM_TICKET_LIFF_URL?: string;
     FURIM_TICKET_PRICE_IDS?: string;

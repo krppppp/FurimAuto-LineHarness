@@ -593,9 +593,9 @@ export const ADMIN_TABLES: AdminTable[] = [
       reward_pending_coupon_name: '初めての支払いで付く予定のクーポン',
       reward_pending_coupon_id: '付く予定のクーポンID',
       reward_granted_at: 'クーポンが付いた日時',
-      reward_granted_ref: '付いたときの支払いID',
+      reward_granted_ref: '初めての支払いID',
       reward_hold_reason: '付けていない理由',
-      reward_notified_at: '付いた通知の日時',
+      reward_notified_at: '支払いの通知の日時',
     },
     virtualColumns: [
       { name: '_ambassador_display_name', label: 'アンバサダーLINE表示名', type: 'text' },

@@ -452,7 +452,7 @@ async function maybeProcessAmbassadorReferral(
       withOutgoingLog(new LineClient(token), db, friend.id),
       lineUserId,
       ambAff.code,
-      { STRIPE_SECRET_KEY: c.env.STRIPE_SECRET_KEY, DB: db },
+      { STRIPE_SECRET_KEY: c.env.STRIPE_SECRET_KEY, DB: db, FURIM_REFERRAL_FIRST_PAYMENT_FROM: c.env.FURIM_REFERRAL_FIRST_PAYMENT_FROM },
       db,
       { refCode: ref },
     );

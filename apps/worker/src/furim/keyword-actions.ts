@@ -11,6 +11,11 @@ import {
   getCouponId,
   countReferrals,
   recordReferral,
+  findUnappliedReward,
+  markRewardApplied,
+  isFirstPaymentReward,
+  type ReferralSwitchEnv,
+  type RewardHoldReason,
   findReferralByIntroduced,
 } from './referral-store.js';
 import { referralEnteredText } from './referral-messages.js';
@@ -34,9 +39,9 @@ function ambassadorCouponNameFromPrice(monthlyAmount: number): string | null {
  * アンバサダーの現サブスク月額(Stripe実額)からアンバサダー報酬クーポン名を決める。
  * ambassadorCode → affiliate → friend → lineUserId → GAS getStripeIDwithLINEID → 顧客ID
  * → Stripe の active サブスク（前提: アンバサダーは常に1本）の全item合計 → 金額帯 → クーポン名。
- * 解決できなければ null（GAS側の従来ロジックにフォールバック）。
+ * 有効な月額プランが無ければ null。strict のとき、Stripe を読めなければ throw する（「プランなし」と取り違えて案内しないため）。
  */
-async function resolveAmbassadorCouponName(ambassadorCode: string, env: KeywordActionsEnv, db?: D1Database): Promise<string | null> {
+async function resolveAmbassadorCouponName(ambassadorCode: string, env: KeywordActionsEnv, db?: D1Database, strict = false): Promise<string | null> {
   try {
     if (!db || !env.STRIPE_SECRET_KEY) return null;
     const affiliate = await getAffiliateByCode(db, ambassadorCode);
@@ -48,18 +53,22 @@ async function resolveAmbassadorCouponName(ambassadorCode: string, env: KeywordA
     if (!customerId) return null;
     const res = await fetch(`https://api.stripe.com/v1/subscriptions?customer=${customerId}&status=active&limit=1`, {
       headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
-    }).then(r => r.json()) as { data?: Array<{ items?: { data?: Array<{ price?: { unit_amount?: number }; quantity?: number }> } }> };
+    }).then((r) => {
+      if (!r.ok) throw new Error(`Stripe subscriptions ${r.status}`);
+      return r.json();
+    }) as { data?: Array<{ items?: { data?: Array<{ price?: { unit_amount?: number }; quantity?: number }> } }> };
     const sub = res.data?.[0];
     if (!sub) return null;
     const monthly = (sub.items?.data ?? []).reduce((t, it) => t + (it.price?.unit_amount ?? 0) * (it.quantity ?? 1), 0);
     return ambassadorCouponNameFromPrice(monthly);
   } catch (err) {
-    console.error('[furim] resolveAmbassadorCouponName failed (fallback to GAS plan logic):', err);
+    console.error('[furim] resolveAmbassadorCouponName failed:', err);
+    if (strict) throw err;
     return null;
   }
 }
 
-export type KeywordActionsEnv = {
+export type KeywordActionsEnv = ReferralSwitchEnv & {
   STRIPE_SECRET_KEY?: string;
   DB?: D1Database;
   FURIM_EXT_CACHE?: ExtCache;
@@ -75,6 +84,7 @@ export async function handleKeywordAction(
   rawText: string,
   env: KeywordActionsEnv,
   db?: D1Database,
+  sentAtMs?: number,
 ): Promise<boolean> {
   // "キーコードリセット"のみ【キーワード】プレフィックスなしの単体文字列でも動く特別対応
   // 40 字以下・バグ報告のひな形以外に限る（isKeycodeResetRequest・Capsec #298）
@@ -163,7 +173,7 @@ export async function handleKeywordAction(
       await lineClient.replyMessage(replyToken, [{ type: 'text', text: `友達紹介コードが有効ではないようです。\n確認後、弊アカウントからご連絡差し上げます。` } as never]);
       return true;
     }
-    await processReferral(lineClient, lineUserId, match[1], env, db, { replyToken });
+    await processReferral(lineClient, lineUserId, match[1], env, db, { replyToken, registeredAtMs: sentAtMs });
     return true;
   }
 
@@ -182,7 +192,7 @@ export async function processReferral(
   ambassadorCode: string,
   env: KeywordActionsEnv,
   db?: D1Database,
-  opts: { replyToken?: string; silent?: boolean; refCode?: string | null } = {},
+  opts: { replyToken?: string; silent?: boolean; refCode?: string | null; registeredAtMs?: number } = {},
 ): Promise<{ ok: boolean; reason?: string }> {
   const targetDb = db ?? env.DB;
 
@@ -258,13 +268,19 @@ export async function processReferral(
     return { ok: false, reason: 'invalid_code' };
   }
 
-  // アンバサダー報酬クーポン: 10 枚まで。ここでは予定だけ決め、被紹介者が初めて払ったときに付ける（TB-5625・referral-reward.ts）。額はアンバサダーの現サブスク月額（Stripe 実額）で決める
+  // アンバサダー報酬クーポン: 10 枚まで。切り替え後の登録は予定だけ決め、被紹介者が初めて払ったときに付ける（TB-5625・referral-reward.ts）。額はアンバサダーの現サブスク月額（Stripe 実額）で決める
+  const firstPayment = isFirstPaymentReward(env, opts.registeredAtMs ?? Date.now());
   let ambassadorCouponName: string | null = null;
   let ambassadorCouponId: string | null = null;
+  let rewardHold: RewardHoldReason | null = 'limit';
   if (!isPartner && (await countReferrals(targetDb, affiliate.id)).rewarded < REWARD_COUPON_LIMIT) {
-    ambassadorCouponName = await resolveAmbassadorCouponName(ambassadorCode, env, targetDb);
+    rewardHold = 'no_plan';
+    ambassadorCouponName = await resolveAmbassadorCouponName(ambassadorCode, env, targetDb, firstPayment);
     ambassadorCouponId = ambassadorCouponName ? await getCouponId(targetDb, ambassadorCouponName) : null;
+    // 台帳に書く前に止める。URL からの登録は cron が、コードの送信は本人の送り直しで成立する
+    if (firstPayment && ambassadorCouponName && !ambassadorCouponId) throw new Error(`furim_coupons に無い: ${ambassadorCouponName}`);
     if (!ambassadorCouponId) ambassadorCouponName = null;
+    else rewardHold = null;
   }
 
   // 台帳に記録（introduced_friend_id UNIQUE。ここで弾かれたら同時送信の 2 回目）
@@ -275,8 +291,11 @@ export async function processReferral(
     refCode: opts.refCode ?? (isPartner ? affiliate.code : null),
     source: opts.silent ? 'retry' : opts.replyToken ? 'keyword' : 'url',
     ambassadorPlanName: (ambassadorFriend as { plan_name?: string | null } | null)?.plan_name ?? null,
-    pendingCouponName: ambassadorCouponName,
-    pendingCouponId: ambassadorCouponId,
+    rewardCouponName: firstPayment ? null : ambassadorCouponName,
+    rewardCouponId: firstPayment ? null : ambassadorCouponId,
+    pendingCouponName: firstPayment ? ambassadorCouponName : null,
+    pendingCouponId: firstPayment ? ambassadorCouponId : null,
+    holdReason: firstPayment && !isPartner ? rewardHold : null,
     introducedCouponId: introducedCouponID,
     trialExtendedDays: 7,
   });
@@ -300,7 +319,10 @@ export async function processReferral(
   await notifyIntroduced([{ type: 'text', text: `友達紹介コードの確認が取れました😆\n\n無料試用期間を1週間追加して、友達登録から3週間ご利用いただけます。\n\n更に月額プランにご登録の際に、初月の利用料が半額になるクーポンを付与させていただきました♪\n\nそれではキーコードを発行して、3週間存分に使いまわして売り上げUPさせてください⭐️` } as never]);
 
   if (ambassadorFriend && ambassadorLineUserId) {
-    const text = referralEnteredText(introducedFriend.display_name ?? '', ambassadorStripeID ? ambassadorCouponName : null);
+    const name = introducedFriend.display_name ?? '';
+    const text = !firstPayment
+      ? await applyRewardOnRegister(targetDb, env.STRIPE_SECRET_KEY, { ambassadorFriendId: ambassadorFriend.id, ambassadorStripeID, couponName: ambassadorCouponName, introducedName: name })
+      : referralEnteredText(name, ambassadorCouponName ? { couponName: ambassadorCouponName } : { hold: rewardHold === 'limit' ? 'limit' : 'no_plan' });
     await lineClient.pushMessage(ambassadorLineUserId, [{ type: 'text', text } as never]);
   }
 
@@ -349,6 +371,33 @@ export async function processReferral(
   return { ok: true };
 }
 
+/** 切り替え前の登録: その場でクーポンを積み、紹介した会員への文を返す（TB-5625 より前と同じ動き） */
+async function applyRewardOnRegister(
+  db: D1Database,
+  stripeKey: string,
+  input: { ambassadorFriendId: string; ambassadorStripeID: string | null; couponName: string | null; introducedName: string },
+): Promise<string> {
+  const head = `【お友達の${input.introducedName}様があなたの友達紹介コードを入力しました】\n\n`;
+  if (!input.couponName || !input.ambassadorStripeID) return `${head}数多くのご紹介のご協力、誠に感謝いたします。`;
+  const url = `https://api.stripe.com/v1/customers/${input.ambassadorStripeID}`;
+  const customer = (await fetch(url, { headers: { Authorization: `Bearer ${stripeKey}` } }).then((r) => r.json())) as { discount?: unknown };
+  if (customer.discount) return `${head}すでに以前のクーポンを次回の支払いに適用しているので、今回分のクーポンは未来の支払いに充当されます。`;
+  // 未適用の報酬クーポン（今回分を含む古い順の 1 枚）を Stripe に適用してから適用済みにする
+  const pending = await findUnappliedReward(db, input.ambassadorFriendId);
+  if (!pending) return head;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${stripeKey}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ coupon: pending.reward_coupon_id }).toString(),
+  });
+  if (!res.ok) {
+    console.error('[furim] processReferral: 報酬クーポンの Stripe 適用失敗', await res.text());
+    return head;
+  }
+  await markRewardApplied(db, pending.id);
+  return `${head}それに伴い${pending.reward_coupon_name}を付与いたしましたので、次回以降のお支払い時に自動で適用されます。\n\nリッチメニューの月額会員ページから、次回の支払額についてクーポン値引きが適用されているのを確認してください。`;
+}
+
 /**
  * アンバサダー紹介URLの再試行（cron 毎回）。友だち追加時に processReferral が走っても、
  * 被紹介者のGASマスター登録(CF eventFollow)が非同期で間に合わず保留(introduced_not_registered)に
@@ -360,14 +409,14 @@ export async function processReferral(
  * 保留以外の終端（対象外/無効/自己紹介）は metadata.ambReferralDone=1 でマークし再試行を止める。
  */
 export async function retryPendingAmbassadorReferrals(
-  env: { STRIPE_SECRET_KEY?: string; DB?: D1Database; FURIM_AMBASSADOR_OFFER_ID?: string; LINE_CHANNEL_ACCESS_TOKEN: string },
+  env: ReferralSwitchEnv & { STRIPE_SECRET_KEY?: string; DB?: D1Database; FURIM_AMBASSADOR_OFFER_ID?: string; LINE_CHANNEL_ACCESS_TOKEN: string },
   db: D1Database,
 ): Promise<void> {
   if (!env.FURIM_AMBASSADOR_OFFER_ID) return;
   // 2時間前(JST)の閾値。friends.created_at は JST ISO(+09:00)。
   const cutoff = new Date(Date.now() - 2 * 60 * 60_000 + 9 * 60 * 60_000).toISOString().slice(0, -1) + '+09:00';
   const rows = await db.prepare(
-    `SELECT f.id AS friend_id, f.line_user_id, f.line_account_id, af.code AS ambassador_code
+    `SELECT f.id AS friend_id, f.line_user_id, f.line_account_id, f.created_at, af.code AS ambassador_code
        FROM friends f
        JOIN affiliate_links al ON al.ref_code = f.ref_code AND al.offer_id = ?
        JOIN affiliates af ON af.id = al.affiliate_id
@@ -379,7 +428,7 @@ export async function retryPendingAmbassadorReferrals(
            WHERE ft.friend_id = f.id AND t.name = '紹介経由'
         )
       LIMIT 20`,
-  ).bind(env.FURIM_AMBASSADOR_OFFER_ID, cutoff).all<{ friend_id: string; line_user_id: string; line_account_id: string | null; ambassador_code: string }>();
+  ).bind(env.FURIM_AMBASSADOR_OFFER_ID, cutoff).all<{ friend_id: string; line_user_id: string; line_account_id: string | null; created_at: string; ambassador_code: string }>();
 
   if (!rows.results.length) return;
   const { LineClient } = await import('@line-crm/line-sdk');
@@ -392,7 +441,7 @@ export async function retryPendingAmbassadorReferrals(
         const acct = await getLineAccountById(db, row.line_account_id);
         if (acct?.channel_access_token) token = acct.channel_access_token;
       }
-      const result = await processReferral(new LineClient(token), row.line_user_id, row.ambassador_code, env as KeywordActionsEnv, db, { silent: true });
+      const result = await processReferral(new LineClient(token), row.line_user_id, row.ambassador_code, env as KeywordActionsEnv, db, { silent: true, registeredAtMs: Date.parse(row.created_at) });
       // 保留(introduced_not_registered)は次回に委ねる。成立は紹介経由タグで対象外になる。
       // それ以外の終端（対象外/無効/自己紹介）は再試行を止める。
       const terminalUnsuccessful = !result.ok && result.reason !== 'introduced_not_registered' && result.reason !== 'already_referred';

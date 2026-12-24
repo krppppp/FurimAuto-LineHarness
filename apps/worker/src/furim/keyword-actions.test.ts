@@ -53,6 +53,7 @@ function makeReferralDb(opts: {
               }
               if (/FROM furim_coupons WHERE name/.test(sql)) { const id = coupons[String(args[0])]; return id ? { coupon_id: id } : null; }
               if (/count\(\*\) AS total/.test(sql)) return opts.counts ?? { total: 0, rewarded: 0, applied: 0 };
+              if (/reward_applied_at IS NULL/.test(sql) && /ORDER BY created_at LIMIT 1/.test(sql)) return { id: 'ref-new', reward_coupon_name: 'アンバサダー1500円引きクーポン', reward_coupon_id: 'Tb8WoYb4' };
               if (/FROM scenarios WHERE name/.test(sql)) return null;
               return null;
             },
@@ -64,20 +65,28 @@ function makeReferralDb(opts: {
   return { db, writes };
 }
 
-const env = { STRIPE_SECRET_KEY: 'sk_test' };
+const beforeEnv = { STRIPE_SECRET_KEY: 'sk_test' };
+const FROM = '2026-01-01T00:00:00+09:00';
+const env = { ...beforeEnv, FURIM_REFERRAL_FIRST_PAYMENT_FROM: FROM };
 
-function stubStripe(opts: { monthly?: number } = {}) {
+function stubStripe(opts: { monthly?: number | null; subscriptionsDown?: boolean; ambassadorDiscount?: boolean } = {}) {
   const calls: Array<{ url: string; body?: string; method?: string }> = [];
   const fetchStub = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
     calls.push({ url, body: init?.body, method: init?.method });
     if (/\/v1\/subscriptions\?customer=/.test(url)) {
+      if (opts.subscriptionsDown) return { ok: false, status: 500, json: async () => ({}) };
+      if (opts.monthly === null) return { ok: true, json: async () => ({ data: [] }) };
       return { ok: true, json: async () => ({ data: [{ items: { data: [{ price: { unit_amount: opts.monthly ?? 5980 }, quantity: 1 }] } }] }) };
     }
+    if (opts.ambassadorDiscount && /\/v1\/customers\/cus_amb$/.test(url) && !init?.method) return { ok: true, json: async () => ({ discount: { id: 'x' } }) };
     return { ok: true, json: async () => ({}), text: async () => '' };
   });
   vi.stubGlobal('fetch', fetchStub);
   return calls;
 }
+
+// 台帳の INSERT のうち、付いたクーポン・予定のクーポン・付かない理由
+const rewardArgs = (insert: Write | undefined) => insert?.args.slice(7, 12);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -180,23 +189,73 @@ describe('processReferral（D1 だけで完結・Capsec #244）', () => {
     // 通知: 被紹介者は reply、アンバサダーは push（まだ付かない文面）
     expect((client.replyMessage.mock.calls[0][1] as { text: string }[])[0].text).toContain('無料試用期間を1週間追加');
     expect(client.pushMessage.mock.calls[0][0]).toBe('Uamb');
-    expect((client.pushMessage.mock.calls[0][1] as { text: string }[])[0].text).toContain('まだ付いていません');
-    expect(insert?.sql).toContain('reward_pending_coupon_name');
-    expect(insert?.sql).not.toContain('reward_coupon_name');
+    expect((client.pushMessage.mock.calls[0][1] as { text: string }[])[0].text).toBe(
+      'お友達の太郎様が、あなたの紹介で登録しました。ご紹介ありがとうございます。\n\n割引クーポンは、まだ付いていません。お友達が月額プランに入り、初めてお支払いをしたときに、1,500円引きクーポンが1枚付きます。\n\n登録や無料のお試しだけでは付きません。あなたと同じカードでのお支払いも対象外です。付くのは最大10枚です。\n\n付いたら、このLINEでお知らせします。',
+    );
+    expect(rewardArgs(insert)).toEqual([null, null, 'アンバサダー1500円引きクーポン', 'Tb8WoYb4', null]);
     expect(calls.some((c) => c.method === 'POST' && c.body?.includes('Tb8WoYb4'))).toBe(false);
     expect(writes.some((w) => /UPDATE furim_referrals/.test(w.sql))).toBe(false);
     // 紹介経由タグ
     expect(writes.some((w) => /INSERT OR IGNORE INTO friend_tags/.test(w.sql))).toBe(true);
   });
 
-  it('報酬クーポンが 10 枚に達していれば付与せず感謝の文面', async () => {
+  it('報酬クーポンが 10 枚に達していれば、増えないことを知らせ、理由を残す', async () => {
     stubStripe();
     const client = makeClient();
     const { db, writes } = makeReferralDb({ counts: { total: 12, rewarded: 10, applied: 10 } });
     await processReferral(client as never, 'Uintroduced', 'AMB12345', env, db as never, {});
     const insert = writes.find((w) => /INSERT INTO furim_referrals/.test(w.sql));
     expect(insert?.args).not.toContain('アンバサダー1500円引きクーポン');
-    expect((client.pushMessage.mock.calls[1][1] as { text: string }[])[0].text).toContain('数多くのご紹介');
+    expect(rewardArgs(insert)).toEqual([null, null, null, null, 'limit']);
+    expect((client.pushMessage.mock.calls[1][1] as { text: string }[])[0].text).toBe('お友達の太郎様が、あなたの紹介で登録しました。ご紹介ありがとうございます。\n\n割引クーポンは、これまでに上限の10枚まで付いています。今回の紹介では増えません。');
+  });
+
+  it('紹介した会員に月額プランが無ければ、付かないことを知らせ、理由を残す', async () => {
+    stubStripe({ monthly: null });
+    const client = makeClient();
+    const { db, writes } = makeReferralDb();
+    await processReferral(client as never, 'Uintroduced', 'AMB12345', env, db as never, {});
+    expect(rewardArgs(writes.find((w) => /INSERT INTO furim_referrals/.test(w.sql)))).toEqual([null, null, null, null, 'no_plan']);
+    expect((client.pushMessage.mock.calls[1][1] as { text: string }[])[0].text).toBe('お友達の太郎様が、あなたの紹介で登録しました。ご紹介ありがとうございます。\n\n今回の紹介では、割引クーポンは付きません。お友達が登録した時点で、あなたが月額プラン（年払いを含む）をご利用中の場合が対象です。');
+  });
+
+  it('Stripe を読めないときは「プランなし」と案内せず、台帳に書く前に止める', async () => {
+    stubStripe({ subscriptionsDown: true });
+    const client = makeClient();
+    const { db, writes } = makeReferralDb();
+    await expect(processReferral(client as never, 'Uintroduced', 'AMB12345', env, db as never, {})).rejects.toThrow(/500/);
+    expect(writes).toEqual([]);
+    expect(client.pushMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['1 ミリ秒前', Date.parse(FROM) - 1, FROM, false],
+    ['ちょうど 0:00', Date.parse(FROM), FROM, true],
+    ['未設定', Date.parse(FROM), undefined, false],
+    ['時差の無い値', Date.parse(FROM) + 1e10, '2026-01-01T00:00:00', false],
+  ])('切り替えの境目: %s', async (_name, registeredAtMs, from, after) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const calls = stubStripe();
+    const client = makeClient();
+    const { db, writes } = makeReferralDb();
+    await processReferral(client as never, 'Uintroduced', 'AMB12345', { ...beforeEnv, FURIM_REFERRAL_FIRST_PAYMENT_FROM: from }, db as never, { registeredAtMs });
+    const reward = ['アンバサダー1500円引きクーポン', 'Tb8WoYb4'];
+    expect(rewardArgs(writes.find((w) => /INSERT INTO furim_referrals/.test(w.sql)))).toEqual(after ? [null, null, ...reward, null] : [...reward, null, null, null]);
+    expect(calls.some((c) => c.method === 'POST' && c.body?.includes('Tb8WoYb4'))).toBe(!after);
+    expect((client.pushMessage.mock.calls[1][1] as { text: string }[])[0].text).toContain(after ? 'まだ付いていません' : 'それに伴いアンバサダー1500円引きクーポンを付与いたしました');
+  });
+
+  it('切り替え前: 先の割引があれば未来の支払いに、10 枚なら感謝だけ（今までの文のまま・理由は残さない）', async () => {
+    const calls = stubStripe({ ambassadorDiscount: true });
+    const c1 = makeClient();
+    await processReferral(c1 as never, 'Uintroduced', 'AMB12345', beforeEnv, makeReferralDb().db as never, {});
+    expect((c1.pushMessage.mock.calls[1][1] as { text: string }[])[0].text).toContain('未来の支払いに充当');
+    expect(calls.some((c) => c.method === 'POST' && c.body?.includes('Tb8WoYb4'))).toBe(false);
+    const c2 = makeClient();
+    const { db, writes } = makeReferralDb({ counts: { total: 12, rewarded: 10, applied: 10 } });
+    await processReferral(c2 as never, 'Uintroduced', 'AMB12345', beforeEnv, db as never, {});
+    expect((c2.pushMessage.mock.calls[1][1] as { text: string }[])[0].text).toContain('数多くのご紹介');
+    expect(rewardArgs(writes.find((w) => /INSERT INTO furim_referrals/.test(w.sql)))).toEqual([null, null, null, null, null]);
   });
 
   it('紹介パートナー（affiliates.friend_id NULL）: 被紹介者の特典だけ動き、紹介元への報酬・通知は動かない（TB-1967）', async () => {

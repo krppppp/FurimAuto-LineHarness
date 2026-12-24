@@ -8,9 +8,9 @@ import { logOutgoing } from '../utils/message-log.js';
 import type { PushEnv } from '../services/push-notify.js';
 import { annualCouponId } from './annual-prepay.js';
 import { resolveStripeCustomerId } from './customer-store.js';
-import { referralRewardedText } from './referral-messages.js';
+import { referralHeldText, referralRewardedText } from './referral-messages.js';
 import {
-  findPendingReferral, findUnappliedReward, getRewardCouponIds, grantReward, holdReward, markRewardApplied, markRewardNotified,
+  claimFirstPayment, findPendingReferral, findUnappliedReward, getRewardCouponIds, grantReward, holdReward, markRewardApplied, markRewardNotified,
 } from './referral-store.js';
 import { notifyStaff } from './staff-notify.js';
 
@@ -21,8 +21,8 @@ export type ReferralRewardEnv = PushEnv & {
 };
 
 // queued = 先に付いた割引が残っている / no_subscription = 有効な定期契約が無い・解約予約中
-export type RewardApplyStatus = 'applied' | 'queued' | 'annual' | 'no_subscription' | 'none';
-export type RewardApplyResult = { status: RewardApplyStatus; referralId?: string; couponId?: string };
+export type RewardApplyStatus = 'applied' | 'queued' | 'annual' | 'no_subscription';
+export type RewardApplyResult = { status: RewardApplyStatus | 'none'; referralId?: string; couponId?: string };
 
 type RewardSub = {
   id: string;
@@ -104,10 +104,11 @@ async function compareCards(key: string, a: string, b: string): Promise<'same' |
   return [...fa].some((f) => fb.has(f)) ? 'same' : 'different';
 }
 
-export type SettleResult = 'not_target' | 'granted' | 'held_same_card' | 'held_limit';
+export type SettleResult = 'not_target' | 'granted' | 'held_same_card' | 'held_limit' | 'held_no_plan';
 
 /**
- * 紹介された人の支払い 1 件ごとに呼ぶ。同じ支払いで何度呼んでも付くのは 1 枚。
+ * 紹介された人の支払い 1 件ごとに呼ぶ。初めての支払いで 1 枚付け、付かないときも紹介した会員に 1 通知らせる。
+ * 同じ支払いで何度呼んでも 1 枚・1 通。
  * 途中で落ちたら throw する。呼び出し元の再処理（sweep）で続きから進む。
  */
 export async function settleReferralOnPayment(
@@ -117,8 +118,8 @@ export async function settleReferralOnPayment(
 ): Promise<SettleResult> {
   if (!(input.amountPaid > 0) || !env.STRIPE_SECRET_KEY) return 'not_target';
   const referral = await findPendingReferral(db, input.introducedFriendId);
-  if (!referral || referral.reward_hold_reason) return 'not_target';
-  if (referral.reward_granted_at && (referral.reward_granted_ref !== input.paymentRef || referral.reward_notified_at)) return 'not_target';
+  if (!referral) return 'not_target';
+  if (referral.reward_granted_ref && (referral.reward_granted_ref !== input.paymentRef || referral.reward_notified_at)) return 'not_target';
 
   const ambassador = await getFriendById(db, referral.ambassador_friend_id);
   const introduced = await getFriendById(db, input.introducedFriendId);
@@ -132,7 +133,10 @@ export async function settleReferralOnPayment(
       body: [`紹介した会員: ${ambassador?.display_name ?? '(不明)'}`, `紹介された人: ${introducedName || '(不明)'}`, `クーポン: ${referral.reward_pending_coupon_name}`, `支払い: ${input.paymentRef}`, `紹介ID: ${referral.id}`, note].join('\n'),
     }, 'referral-reward');
 
-  if (!referral.reward_granted_at) {
+  let hold = referral.reward_hold_reason;
+  if (hold) {
+    if (!referral.reward_granted_ref && !(await claimFirstPayment(db, referral.id, input.paymentRef))) return 'not_target';
+  } else if (!referral.reward_granted_at) {
     let cards: 'same' | 'different' | 'unknown' = 'unknown';
     if (input.introducedCustomerId && ambassadorCustomerId) {
       try {
@@ -144,23 +148,28 @@ export async function settleReferralOnPayment(
       }
     }
     if (cards === 'same') {
-      if (await holdReward(db, referral.id, 'same_card')) {
-        await tellStaff('⚠️ 紹介クーポンを止めました（同じカード）', '紹介した会員と同じカードで支払われたため、付けていません。');
-      }
-      return 'held_same_card';
-    }
-    if (!(await grantReward(db, referral.id, input.paymentRef))) {
+      if (!(await holdReward(db, referral.id, 'same_card', input.paymentRef))) return 'not_target';
+      hold = 'same_card';
+      await tellStaff('⚠️ 紹介クーポンを止めました（同じカード）', '紹介した会員と同じカードで支払われたため、付けていません。紹介した会員には、付かないことを知らせています。');
+    } else if (!(await grantReward(db, referral.id, input.paymentRef))) {
       // 10 枚に達していれば止める。同時に走ったもう片方が付けたなら、続きはそちらに任せる
-      return (await holdReward(db, referral.id, 'limit')) ? 'held_limit' : 'not_target';
-    }
-    if (cards === 'unknown') await tellStaff('紹介クーポンを付けました（カードを比べられず）', 'カード以外の支払いなどで、同じカードかを確かめられませんでした。');
+      if (!(await holdReward(db, referral.id, 'limit', input.paymentRef))) return 'not_target';
+      hold = 'limit';
+    } else if (cards === 'unknown') await tellStaff('紹介クーポンを付けました（カードを比べられず）', 'カード以外の支払いなどで、同じカードかを確かめられませんでした。');
   }
 
-  const applied = await applyNextReward(db, env, { ambassadorFriendId: referral.ambassador_friend_id, customerId: ambassadorCustomerId, respectCustomerDiscount: true });
+  let text: string;
+  if (hold) {
+    text = referralHeldText(introducedName, hold);
+  } else {
+    const applied = referral.reward_applied_at
+      ? { status: 'applied' as const, referralId: referral.id }
+      : await applyNextReward(db, env, { ambassadorFriendId: referral.ambassador_friend_id, customerId: ambassadorCustomerId, respectCustomerDiscount: true });
+    // none = 今回の分はもう積まれている。今回の分より古いクーポンを積んだときは、今回の分は順番待ち
+    const status: RewardApplyStatus = applied.status === 'none' ? 'applied' : applied.status === 'applied' && applied.referralId !== referral.id ? 'queued' : applied.status;
+    text = referralRewardedText(introducedName, referral.reward_pending_coupon_name ?? '', status);
+  }
   if (line && ambassador && ambassadorLineUserId) {
-    // 今回の分より古いクーポンを積んだときは、今回の分は順番待ち
-    const status: RewardApplyStatus = applied.status === 'applied' && applied.referralId !== referral.id ? 'queued' : applied.status;
-    const text = referralRewardedText(introducedName, referral.reward_pending_coupon_name, status);
     try {
       await line.pushMessage(ambassadorLineUserId, [{ type: 'text', text }], { retryKey: referral.id });
       await markRewardNotified(db, referral.id);
@@ -169,6 +178,6 @@ export async function settleReferralOnPayment(
       console.error('[referral-reward] notice failed:', referral.id, e);
     }
   }
-  console.log(`[referral-reward] granted referral=${referral.id} payment=${input.paymentRef} apply=${applied.status} at ${jstNow()}`);
-  return 'granted';
+  console.log(`[referral-reward] ${hold ? `held(${hold})` : 'granted'} referral=${referral.id} payment=${input.paymentRef} at ${jstNow()}`);
+  return hold ? `held_${hold}` : 'granted';
 }

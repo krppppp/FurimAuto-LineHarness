@@ -128,7 +128,7 @@ describe('紹介した会員のクーポンは、紹介された人が初めて�
     expect(row('fI')).toMatchObject({ reward_coupon_id: 'amb1500', reward_granted_ref: 'in_1' });
     expect(row('fI').reward_applied_at).toBeTruthy();
     expect(texts()).toHaveLength(1);
-    expect(texts()[0]).toContain('次回のお支払い');
+    expect(texts()[0]).toBe('お友達の名前fI様の初めてのお支払いが完了しました。ご紹介ありがとうございます。\n\n1,500円引きクーポンが1枚付きました。\n\n次回のお支払いで、自動で値引きされます。お手続きはいりません。\n\n次回の支払額は、リッチメニューの月額会員ページで確認できます。');
     expect(await pay(db, 2980, { ref: 'in_2' })).toBe('not_target');
     expect(stripe.posts).toBe(1);
   });
@@ -181,11 +181,11 @@ describe('紹介した会員のクーポンは、紹介された人が初めて�
 
 describe('払った時点の、紹介した会員の状態', () => {
   it.each([
-    ['もう解約している', { sub: null }, 'ご利用中のお支払いで'],
-    ['解約を予約している', { sub: { cancel_at_period_end: true } }, 'ご利用中のお支払いで'],
-    ['年払い中', { sub: { discounts: [{ id: 'di_ap', coupon: { id: 'annual-prepay-12m' } }] } }, '月払いに戻ったあと'],
-    ['前の紹介クーポンが残っている', { sub: { discounts: [{ id: 'di_r', coupon: { id: 'amb3000' } }] } }, '先に付いているクーポンから順に'],
-    ['顧客に別の割引が付いている', { customerDiscount: true }, '先に付いているクーポンから順に'],
+    ['もう解約している', { sub: null }, 'いまは、次回のお支払いの予定がありません。月額プランを再開したあとのお支払いで使われます。'],
+    ['解約を予約している', { sub: { cancel_at_period_end: true } }, 'いまは、次回のお支払いの予定がありません。月額プランを再開したあとのお支払いで使われます。'],
+    ['年払い中', { sub: { discounts: [{ id: 'di_ap', coupon: { id: 'annual-prepay-12m' } }] } }, 'いまは年払いをご利用中のため、月払いに戻ったあとのお支払いで使われます。'],
+    ['前の紹介クーポンが残っている', { sub: { discounts: [{ id: 'di_r', coupon: { id: 'amb3000' } }] } }, '先に付いたクーポンがあるため、今回の分はそのあとのお支払いで使われます。使えるのは、1回のお支払いに1枚です。'],
+    ['顧客に別の割引が付いている', { customerDiscount: true }, '先に付いたクーポンがあるため'],
   ])('%s: 枚数には数えて残し、積まない', async (_name, stripeInit, notice) => {
     const { db, row } = setup();
     const stripe = stubStripe(stripeInit as never);
@@ -212,16 +212,18 @@ describe('払った時点の、紹介した会員の状態', () => {
 });
 
 describe('対象にしないもの・止めるもの', () => {
-  it('同じカードなら付けずに担当へ 1 回だけ知らせ、別のカードで払い直しても付かない', async () => {
+  it('同じカードなら付けず、担当と紹介した会員に 1 回だけ知らせる。別のカードで払い直しても付かない', async () => {
     const { db, row } = setup();
     const stripe = stubStripe({ cards: { cus_fA: ['same'], cus_fI: ['same'] } });
     await refer(db, 'fI');
     expect(await pay(db, 1490)).toBe('held_same_card');
     expect(await pay(db, 1490)).toBe('not_target');
+    stubStripe();
+    expect(await pay(db, 2980, { ref: 'in_2' })).toBe('not_target');
     expect(row('fI')).toMatchObject({ reward_hold_reason: 'same_card', reward_coupon_id: null });
     expect(notifyStaff).toHaveBeenCalledTimes(1);
     expect(stripe.posts).toBe(0);
-    expect(pushMessage).not.toHaveBeenCalled();
+    expect(texts()).toEqual(['お友達の名前fI様の初めてのお支払いが完了しました。ご紹介ありがとうございます。\n\nお友達のお支払いに、あなたと同じカードが使われたため、今回の紹介では割引クーポンは付きません。']);
   });
 
   it('外したカードも支払い履歴から比べる', async () => {
@@ -251,7 +253,46 @@ describe('対象にしないもの・止めるもの', () => {
     await refer(db, 'fI');
     expect(await pay(db, 1490)).toBe('held_limit');
     expect(row('fI').reward_hold_reason).toBe('limit');
+    expect(await pay(db, 1490)).toBe('not_target');
+    expect(texts()).toEqual(['お友達の名前fI様の初めてのお支払いが完了しました。ご紹介ありがとうございます。\n\n割引クーポンは、これまでに上限の10枚まで付いています。今回の分は付きません。']);
     expect((await countReferrals(db, 'affA')).rewarded).toBe(10);
+  });
+
+  it.each([
+    ['limit', 'held_limit', '割引クーポンは、これまでに上限の10枚まで付いています。今回の分は付きません。'],
+    ['no_plan', 'held_no_plan', '今回の紹介では、割引クーポンは付きません。お友達が登録した時点で、あなたが月額プラン（年払いを含む）をご利用中の場合が対象です。'],
+  ] as const)('登録した時点で付かないと決まった紹介（%s）も、初めて払ったら 1 通だけ知らせる', async (holdReason, result, body) => {
+    const { db, row } = setup();
+    const stripe = stubStripe();
+    await recordReferral(db, { affiliateId: 'affA', ambassadorFriendId: 'fA', introducedFriendId: 'fI', source: 'url', holdReason });
+    expect(await pay(db, 0, { ref: 'in_0' })).toBe('not_target');
+    expect((await Promise.all([pay(db, 1490), pay(db, 1490)])).sort()).toEqual([result, 'not_target'].sort());
+    expect(await pay(db, 1490, { isRetry: true })).toBe('not_target');
+    expect(await pay(db, 2980, { ref: 'in_2' })).toBe('not_target');
+    expect(texts()).toEqual([`お友達の名前fI様の初めてのお支払いが完了しました。ご紹介ありがとうございます。\n\n${body}`]);
+    expect(row('fI').reward_coupon_id).toBeNull();
+    expect(stripe.posts).toBe(0);
+  });
+
+  it('通知を送れなかった付かない紹介は、同じ支払いの再処理でだけ送り直す', async () => {
+    const { db } = setup();
+    stubStripe();
+    await recordReferral(db, { affiliateId: 'affA', ambassadorFriendId: 'fA', introducedFriendId: 'fI', source: 'url', holdReason: 'no_plan' });
+    pushMessage.mockRejectedValueOnce(new Error('LINE down'));
+    await pay(db, 1490);
+    expect(await pay(db, 2980, { ref: 'in_2' })).toBe('not_target');
+    expect(await pay(db, 1490, { isRetry: true })).toBe('held_no_plan');
+    expect(texts()).toHaveLength(2);
+  });
+
+  it('切り替え前の紹介（クーポンが付いた・付かなかった）には、払っても知らせない', async () => {
+    const { db } = setup();
+    stubStripe();
+    await recordReferral(db, { affiliateId: 'affA', ambassadorFriendId: 'fA', introducedFriendId: 'fI', source: 'url', rewardCouponName: C1500.name, rewardCouponId: C1500.id });
+    await recordReferral(db, { affiliateId: 'affA', ambassadorFriendId: 'fA', introducedFriendId: 'fI2', source: 'url' });
+    expect(await pay(db, 1490)).toBe('not_target');
+    expect(await pay(db, 1490, { friend: 'fI2', ref: 'in_9' })).toBe('not_target');
+    expect(pushMessage).not.toHaveBeenCalled();
   });
 
   it('取り消し済みの紹介・紹介パートナーの紹介は、払っても付かない', async () => {

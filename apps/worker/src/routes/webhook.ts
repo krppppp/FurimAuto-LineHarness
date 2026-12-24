@@ -622,6 +622,7 @@ async function handleEvent(
         WORKER_URL: env.WORKER_URL,
         WORKER_PUBLIC_URL: workerUrl,
         FURIM_AMBASSADOR_OFFER_ID: env.FURIM_AMBASSADOR_OFFER_ID,
+        FURIM_REFERRAL_FIRST_PAYMENT_FROM: env.FURIM_REFERRAL_FIRST_PAYMENT_FROM,
       }, db), db);
       if (furimHandled) return;
     }
@@ -636,7 +637,7 @@ async function handleEvent(
         ? 'もう一度「キーコードリセット」と送信してください'
         : 'もう一度お試しください';
       await runHandlerSafely('handleKeywordAction', loggingClient, userId, retryHint, () =>
-        handleKeywordAction(loggingClient, userId, event.replyToken, incomingText, { STRIPE_SECRET_KEY: env.STRIPE_SECRET_KEY, FURIM_EXT_CACHE: env.FURIM_EXT_CACHE, LIFF_URL: env.LIFF_URL, WORKER_NAME: env.WORKER_NAME }, db), db);
+        handleKeywordAction(loggingClient, userId, event.replyToken, incomingText, { STRIPE_SECRET_KEY: env.STRIPE_SECRET_KEY, FURIM_EXT_CACHE: env.FURIM_EXT_CACHE, LIFF_URL: env.LIFF_URL, WORKER_NAME: env.WORKER_NAME, FURIM_REFERRAL_FIRST_PAYMENT_FROM: env.FURIM_REFERRAL_FIRST_PAYMENT_FROM }, db, event.timestamp), db);
       return;
     }
 
