@@ -11,7 +11,7 @@ import {
   surveyButton,
 } from './messages.js';
 import { getOrCreateAmbassadorAffiliate, countReferrals, isFirstPaymentReward, type ReferralSwitchEnv } from './referral-store.js';
-import { ambassadorGuide } from './referral-messages.js';
+import { ambassadorGuide, referralShareText } from './referral-messages.js';
 import {
   getFriendByLineUserId,
   enrollAffiliateInOffer,
@@ -27,6 +27,8 @@ export type FurimActionsEnv = ReferralSwitchEnv & {
   WORKER_URL?: string;
   WORKER_PUBLIC_URL?: string;
   FURIM_AMBASSADOR_OFFER_ID?: string;
+  // 紹介URLの行き先（友達向けページ）。未設定なら /auth/line のまま
+  FURIM_REFERRAL_PAGE_URL?: string;
 };
 
 const PREFIX = '【リッチメニュー】';
@@ -482,6 +484,14 @@ async function actionLimitedGift(
   ]);
 }
 
+/** 紹介URL。友達向けページの設定があればそのページ、無ければ友だち追加（/auth/line）へ直接 */
+export function buildReferralUrl(env: Pick<FurimActionsEnv, 'FURIM_REFERRAL_PAGE_URL' | 'WORKER_PUBLIC_URL' | 'WORKER_URL'>, refCode: string): string | null {
+  const ref = encodeURIComponent(refCode);
+  if (env.FURIM_REFERRAL_PAGE_URL) return `${env.FURIM_REFERRAL_PAGE_URL}?ref=${ref}`;
+  const base = env.WORKER_PUBLIC_URL ?? env.WORKER_URL;
+  return base ? `${base}/auth/line?ref=${ref}` : null;
+}
+
 async function actionAmbassador(
   lineClient: LineClient,
   lineUserId: string,
@@ -503,8 +513,7 @@ async function actionAmbassador(
         introduced = (await countReferrals(db, affiliate.id)).total;
         if (env.FURIM_AMBASSADOR_OFFER_ID) {
           const { link } = await enrollAffiliateInOffer(db, { affiliateId: affiliate.id, offerId: env.FURIM_AMBASSADOR_OFFER_ID });
-          const base = env.WORKER_PUBLIC_URL ?? env.WORKER_URL;
-          if (base) refUrl = `${base}/auth/line?ref=${link.ref_code}`;
+          refUrl = buildReferralUrl(env, link.ref_code);
         }
       }
     } catch (err) {
@@ -513,7 +522,7 @@ async function actionAmbassador(
   }
 
   // 1通目: 制度説明＋共有方法を1つのFlexに集約。紹介URLはボタン（コピー/転送）にだけ持たせる。
-  const shareText = `FurimAuto公式LINEの友達紹介URLです！\n下のURLからお友達追加で特典が受け取れます👇\n${refUrl}`;
+  const shareText = refUrl ? referralShareText(refUrl) : '';
   const guide = ambassadorGuide(isFirstPaymentReward(env, Date.now()));
   const urlSection: unknown[] = refUrl
     ? [

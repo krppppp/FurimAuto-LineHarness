@@ -17,8 +17,9 @@ import {
   type ReferralSwitchEnv,
   type RewardHoldReason,
   findReferralByIntroduced,
+  referralRetryCutoff,
 } from './referral-store.js';
-import { referralEnteredText } from './referral-messages.js';
+import { referralConfirmedText, referralEnteredText } from './referral-messages.js';
 import { getFriendByLineUserId, getFriendById, getAffiliateByCode, completeFriendActiveScenarios, getScenarioByName, enrollFriendInScenario, jstNow } from '@line-crm/db';
 import { isKeycodeResetRequest } from './bot-routed-message.js';
 
@@ -316,7 +317,7 @@ export async function processReferral(
     console.error('[furim] processReferral: 期限延長に失敗', introducedLineUserId, e);
   }
 
-  await notifyIntroduced([{ type: 'text', text: `友達紹介コードの確認が取れました😆\n\n無料試用期間を1週間追加して、友達登録から3週間ご利用いただけます。\n\n更に月額プランにご登録の際に、初月の利用料が半額になるクーポンを付与させていただきました♪\n\nそれではキーコードを発行して、3週間存分に使いまわして売り上げUPさせてください⭐️` } as never]);
+  await notifyIntroduced([{ type: 'text', text: referralConfirmedText(opts.replyToken ? 'code' : 'url') } as never]);
 
   if (ambassadorFriend && ambassadorLineUserId) {
     const name = introducedFriend.display_name ?? '';
@@ -413,8 +414,7 @@ export async function retryPendingAmbassadorReferrals(
   db: D1Database,
 ): Promise<void> {
   if (!env.FURIM_AMBASSADOR_OFFER_ID) return;
-  // 2時間前(JST)の閾値。friends.created_at は JST ISO(+09:00)。
-  const cutoff = new Date(Date.now() - 2 * 60 * 60_000 + 9 * 60 * 60_000).toISOString().slice(0, -1) + '+09:00';
+  const cutoff = referralRetryCutoff();
   const rows = await db.prepare(
     `SELECT f.id AS friend_id, f.line_user_id, f.line_account_id, f.created_at, af.code AS ambassador_code
        FROM friends f

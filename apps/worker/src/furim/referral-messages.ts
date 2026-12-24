@@ -1,6 +1,6 @@
 // 紹介した会員への通知と「アンバサダー制度」の案内文（TB-5625・文案は TB-5626・TB-5661）
 import type { RewardApplyStatus } from './referral-reward.js';
-import type { RewardHoldReason } from './referral-store.js';
+import type { ReferralArrival, RewardHoldReason } from './referral-store.js';
 
 /** 「アンバサダー3000円引きクーポン」→「3,000円引きクーポン」 */
 function couponLabel(couponName: string): string {
@@ -58,4 +58,34 @@ export function ambassadorGuide(firstPayment: boolean): { benefits: string; howT
         benefits: '・あなた：ご加入プランに応じた割引クーポン（最大10枚）\n・お友達：無料お試し期間＋1週間＆初月50%OFFクーポン',
         howTo: 'お友達がURLをタップ→友だち追加するだけで自動で紐付き、紹介が成立します✨',
       };
+}
+
+/** 会員が「お友達に転送する」で送る文（TB-5974 の文書 copy 2 章） */
+export function referralShareText(refUrl: string): string {
+  return (
+    'メルカリの値下げやコメントを自動化できる「FurimAuto」を紹介します。\n\n' +
+    '下のURLから公式LINEを友だち追加すると、無料お試しが14日間から3週間に延びます。月額プランの初月も半額になります。使うには、パソコンのChromeが必要です。\n\n' +
+    `${refUrl}\n\n` +
+    '※紹介した私にも特典があります。'
+  );
+}
+
+/** 紹介が成立したとき、紹介された人に送る文。1 行目だけ、コードを送った人と紹介URLから来た人で変える */
+export function referralConfirmedText(via: 'code' | 'url'): string {
+  const head = via === 'code' ? '友達紹介コードの確認が取れました😆' : 'お友達からの紹介を確認しました😆';
+  return `${head}\n\n無料試用期間を1週間追加して、友達登録から3週間ご利用いただけます。\n\n更に月額プランにご登録の際に、初月の利用料が半額になるクーポンを付与させていただきました♪\n\nそれではキーコードを発行して、3週間存分に使いまわして売り上げUPさせてください⭐️`;
+}
+
+const SURVEY_THANKS = 'お友達からのご紹介で登録してくださり、ありがとうございます。\n\n';
+
+const SURVEY_REFERRAL: Record<ReferralArrival, string | null> = {
+  applied: `${SURVEY_THANKS}紹介の特典は、もう付いています。無料お試しは3週間、月額プランの初月は半額です。\n\n紹介コードを送る必要はありません。メニューの「キーコード発行」から始められます。`,
+  pending: `${SURVEY_THANKS}紹介の特典は、自動で付きます。付いたら、このLINEでお知らせします。\n\n紹介コードを送る必要はありません。`,
+  not_eligible: null,
+  none: `📣お友達からの紹介で登録してくれたお客様へ\n\nFurimAutoへようこそ🙇\n\nご紹介いただいたお友達から紹介コードをいただいていましたらこのLINEトークルームにコピペしてお送りください！\n\n以下のようにカッコで囲まれたテキストを何もいじることなく\n'そのまま'コピーして送信してください！\n\n【キーワード】友達紹介コード:XXXXXXXXXXXX\n\nそれだけで\n✅無料期間は3週間に延長\n✅初回月額料金半額クーポン付与`,
+};
+
+/** アンケートで「紹介」と答えた人への案内。null は送らない（特典を約束できない） */
+export function surveyReferralText(arrival: ReferralArrival): string | null {
+  return SURVEY_REFERRAL[arrival];
 }

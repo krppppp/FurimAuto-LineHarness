@@ -178,6 +178,9 @@ FURIM_AMBASSADOR_OFFER_ID = "5468b932-575d-454e-8628-9f2d32402f10"
 # 紹介した会員のクーポンを「初めての支払い」で付け始める日時（TB-5661）。この行が無い間は、登録した時点で付ける今の動きのまま。
 # 日が決まったら、案内に書いた日の 0:00 を時差つきで入れて、その日より前にデプロイする
 # FURIM_REFERRAL_FIRST_PAYMENT_FROM = "YYYY-MM-DDT00:00:00+09:00"
+# 紹介URLの行き先を友達向けページにする（TB-5999）。この行が無い間は /auth/line のまま。ページを公開してから有効にする。
+# 戻すときはこの行を消してデプロイ。変わるのは、これから発行する URL だけ
+# FURIM_REFERRAL_PAGE_URL = "https://furimauto.com/lp/friend/"
 # コピー出品チケット決済 LIFF と単価別 PriceID（prod=本番 Stripe。本番シート「チケット単価一覧」と同値。Capsec #243）
 FURIM_TICKET_LIFF_URL = "https://liff.line.me/1660804123-VgnRNDJm"
 FURIM_TICKET_PRICE_IDS = '{"15":"price_1SFCiyF2C7KcCkFfzJ7IuaTA","14":"price_1SFpOcF2C7KcCkFfZlbmPgiW","13":"price_1SFpOjF2C7KcCkFfR6lqZEo0","10":"price_1SFpOpF2C7KcCkFf27Ygjrl2"}'

@@ -9,6 +9,8 @@ import { INVENTORY_PATROL_ALL_SITES } from './feature-flags.js';
 import { applyTicketDelta } from './ticket-ledger.js';
 import { grantTrialPromo, type TrialPromoResult } from './trial-promo.js';
 import { cancellationReasonCodeFromLabel, recordCancellationReason, CANCELLATION_REASON_REPLY_TEXT } from './cancellation-reason.js';
+import { surveyReferralText } from './referral-messages.js';
+import { getReferralArrival, type ReferralArrival } from './referral-store.js';
 import type { ExtCache } from './ext-auth.js';
 
 export type ButtonActionsEnv = {
@@ -19,6 +21,8 @@ export type ButtonActionsEnv = {
   WORKER_NAME?: string;
   FURIM_TICKET_LIFF_URL?: string;
   FURIM_TICKET_PRICE_IDS?: string;
+  // 紹介URLから来た人かの判定（referral-store.ts getReferralArrival）
+  FURIM_AMBASSADOR_OFFER_ID?: string;
 };
 
 // プラン診断LIFFは本番/DEVでチャネルが違う。ここにベタ書きするとDEVのURLを
@@ -152,8 +156,19 @@ export async function handleButtonAction(
       },
     ];
     await lineClient.replyMessage(replyToken, messages as never[]);
-    const referralPushText = `📣お友達からの紹介で登録してくれたお客様へ\n\nFurimAutoへようこそ🙇\n\nご紹介いただいたお友達から紹介コードをいただいていましたらこのLINEトークルームにコピペしてお送りください！\n\n以下のようにカッコで囲まれたテキストを何もいじることなく\n'そのまま'コピーして送信してください！\n\n【キーワード】友達紹介コード:XXXXXXXXXXXX\n\nそれだけで\n✅無料期間は3週間に延長\n✅初回月額料金半額クーポン付与`;
+    // 紹介URLから来た人には、特典が自動で付く。「コードをコピペで送って」と案内しない（TB-5999）
+    let referralPushText: string | null = null;
     if (surveyResult === '紹介') {
+      let arrival: ReferralArrival = 'none';
+      try {
+        if (db) arrival = await getReferralArrival(db, lineUserId, env.FURIM_AMBASSADOR_OFFER_ID);
+      } catch (e) {
+        console.error('[furim] 紹介の状態を読めず、今までの案内を送ります:', lineUserId, e);
+      }
+      referralPushText = surveyReferralText(arrival);
+      if (!referralPushText) console.log('[furim] 紹介URLから来たが特典の対象外のため、案内を送りません:', lineUserId);
+    }
+    if (referralPushText) {
       await lineClient.pushMessage(lineUserId, [{ type: 'text', text: referralPushText } as never]);
     }
     // D1 furim_customers（限定特典①の解放判定）と回答履歴 furim_survey_answers（旧: シート「アンケート結果」）に書く
@@ -170,7 +185,7 @@ export async function handleButtonAction(
       const friend = await db.prepare('SELECT id, display_name FROM friends WHERE line_user_id = ?').bind(lineUserId).first<{ id: string; display_name: string | null }>();
       if (friend) {
         await switchSegmentTag(db, friend.id, 2);
-        if (surveyResult === '紹介') await logOutgoing(db, friend.id, 'text', referralPushText);
+        if (referralPushText) await logOutgoing(db, friend.id, 'text', referralPushText);
       }
       try {
         await db

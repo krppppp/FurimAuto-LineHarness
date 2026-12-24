@@ -595,6 +595,7 @@ async function handleEvent(
           WORKER_NAME: buttonEnv.WORKER_NAME,
           FURIM_TICKET_LIFF_URL: buttonEnv.FURIM_TICKET_LIFF_URL,
           FURIM_TICKET_PRICE_IDS: buttonEnv.FURIM_TICKET_PRICE_IDS,
+          FURIM_AMBASSADOR_OFFER_ID: buttonEnv.FURIM_AMBASSADOR_OFFER_ID,
         }, db);
         if (handled) return;
         const rule = await findExactAutoReply(db, incomingText, lineAccountId);
@@ -622,6 +623,7 @@ async function handleEvent(
         WORKER_URL: env.WORKER_URL,
         WORKER_PUBLIC_URL: workerUrl,
         FURIM_AMBASSADOR_OFFER_ID: env.FURIM_AMBASSADOR_OFFER_ID,
+        FURIM_REFERRAL_PAGE_URL: env.FURIM_REFERRAL_PAGE_URL,
         FURIM_REFERRAL_FIRST_PAYMENT_FROM: env.FURIM_REFERRAL_FIRST_PAYMENT_FROM,
       }, db), db);
       if (furimHandled) return;

@@ -5,6 +5,7 @@
 // - クーポン名→Stripe ID = furim_coupons
 // カウンタ列は持たない（紹介数・付与数・適用数は COUNT で出す）
 import { jstNow, getAffiliateByFriendId, createAffiliate, type Affiliate } from '@line-crm/db';
+import { isPaidPlan } from './ticket-checkout.js';
 
 export const INTRODUCED_COUPON_NAME = 'お友達紹介初回月額プラン半額クーポン';
 // アンバサダー報酬クーポンは 10 枚まで（GAS stackLINEIntroductionInfo と同じ）
@@ -213,4 +214,36 @@ export async function markRewardNotified(db: D1Database, referralId: string): Pr
 export async function getRewardCouponIds(db: D1Database): Promise<Set<string>> {
   const res = await db.prepare("SELECT coupon_id FROM furim_coupons WHERE name LIKE 'アンバサダー%引きクーポン'").all<{ coupon_id: string }>();
   return new Set((res.results ?? []).map((r) => r.coupon_id));
+}
+
+/** 紹介URLの成立を cron が追いかける期限（2 時間）。friends.created_at（JST ISO）と文字列で比べる */
+export function referralRetryCutoff(nowMs = Date.now()): string {
+  return new Date(nowMs - 2 * 60 * 60_000 + 9 * 60 * 60_000).toISOString().slice(0, -1) + '+09:00';
+}
+
+/**
+ * 紹介された人の状態（TB-5999）。
+ * applied = 特典が付いている ／ pending = 紹介URLから来て、cron がこれから付ける ／
+ * not_eligible = 紹介URLから来たが、もう付かない ／ none = 紹介URLから来ていない
+ */
+export type ReferralArrival = 'applied' | 'pending' | 'not_eligible' | 'none';
+
+export async function getReferralArrival(db: D1Database, lineUserId: string, offerId: string | undefined): Promise<ReferralArrival> {
+  const row = await db
+    .prepare(
+      `SELECT f.id, f.plan_name, f.created_at, al.id AS link_id, af.friend_id AS ambassador_friend_id,
+              COALESCE(f.metadata, '') LIKE '%ambReferralDone%' AS closed,
+              EXISTS (SELECT 1 FROM friend_tags ft JOIN tags t ON t.id = ft.tag_id WHERE ft.friend_id = f.id AND t.name = '紹介経由')
+                OR EXISTS (SELECT 1 FROM furim_referrals r WHERE r.introduced_friend_id = f.id) AS applied
+         FROM friends f
+         LEFT JOIN affiliate_links al ON al.ref_code = f.ref_code AND al.offer_id = ?
+         LEFT JOIN affiliates af ON af.id = al.affiliate_id
+        WHERE f.line_user_id = ?`,
+    )
+    .bind(offerId ?? null, lineUserId)
+    .first<{ id: string; plan_name: string | null; created_at: string; link_id: string | null; ambassador_friend_id: string | null; closed: number; applied: number }>();
+  if (row?.applied) return 'applied';
+  if (!row?.link_id) return 'none';
+  const waiting = !row.closed && !isPaidPlan(row.plan_name) && row.ambassador_friend_id !== row.id && row.created_at > referralRetryCutoff();
+  return waiting ? 'pending' : 'not_eligible';
 }

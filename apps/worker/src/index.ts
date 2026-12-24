@@ -155,6 +155,8 @@ export type Env = {
     FURIM_AMBASSADOR_OFFER_ID?: string;
     // 紹介した会員のクーポンを「初めての支払い」で付け始める日時（furim/referral-store.ts）。未設定なら登録した時点で付ける
     FURIM_REFERRAL_FIRST_PAYMENT_FROM?: string;
+    // 紹介URLの行き先（友達向けページ。例 https://furimauto.com/lp/friend/）。未設定なら /auth/line のまま。変わるのは、これから発行する URL だけ
+    FURIM_REFERRAL_PAGE_URL?: string;
     // コピー出品チケット決済 LIFF と単価別 PriceID（furim/ticket-checkout.ts。環境ごとに別値）
     FURIM_TICKET_LIFF_URL?: string;
     FURIM_TICKET_PRICE_IDS?: string;
