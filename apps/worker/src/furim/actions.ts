@@ -11,24 +11,15 @@ import {
   surveyButton,
 } from './messages.js';
 import { getOrCreateAmbassadorAffiliate, countReferrals, isFirstPaymentReward, type ReferralSwitchEnv } from './referral-store.js';
-import { ambassadorGuide, referralShareText } from './referral-messages.js';
-import {
-  getFriendByLineUserId,
-  enrollAffiliateInOffer,
-} from '@line-crm/db';
+import { ambassadorGuide } from './referral-messages.js';
+import { AMBASSADOR_IMAGE_URL, copyButton, issueReferralUrl, shareButton, type ReferralUrlEnv } from './referral-invite.js';
+import { getFriendByLineUserId } from '@line-crm/db';
 
-export type FurimActionsEnv = ReferralSwitchEnv & {
+export type FurimActionsEnv = ReferralSwitchEnv & ReferralUrlEnv & {
   FIREBASE_DATABASE_URL?: string;
   STRIPE_SECRET_KEY?: string;
   // plan-builder LIFF（プラン診断・申込UI）。未設定時はdevのLIFFにフォールバック
   PLAN_BUILDER_LIFF_URL?: string;
-  // アンバサダー紹介URL生成用。WORKER_PUBLIC_URL 優先、無ければ WORKER_URL。
-  // FURIM_AMBASSADOR_OFFER_ID 未設定 or base未設定なら手動code方式のみにフォールバック。
-  WORKER_URL?: string;
-  WORKER_PUBLIC_URL?: string;
-  FURIM_AMBASSADOR_OFFER_ID?: string;
-  // 紹介URLの行き先（友達向けページ）。未設定なら /auth/line のまま
-  FURIM_REFERRAL_PAGE_URL?: string;
   // 「料金を下げて続ける」（plan-down.ts・TB-5779）。未設定なら止まっている
   FURIM_PLAN_DOWN?: string;
 };
@@ -503,14 +494,6 @@ async function actionLimitedGift(
   ]);
 }
 
-/** 紹介URL。友達向けページの設定があればそのページ、無ければ友だち追加（/auth/line）へ直接 */
-export function buildReferralUrl(env: Pick<FurimActionsEnv, 'FURIM_REFERRAL_PAGE_URL' | 'WORKER_PUBLIC_URL' | 'WORKER_URL'>, refCode: string): string | null {
-  const ref = encodeURIComponent(refCode);
-  if (env.FURIM_REFERRAL_PAGE_URL) return `${env.FURIM_REFERRAL_PAGE_URL}?ref=${ref}`;
-  const base = env.WORKER_PUBLIC_URL ?? env.WORKER_URL;
-  return base ? `${base}/auth/line?ref=${ref}` : null;
-}
-
 async function actionAmbassador(
   lineClient: LineClient,
   lineUserId: string,
@@ -530,10 +513,7 @@ async function actionAmbassador(
       if (friend) {
         const affiliate = await getOrCreateAmbassadorAffiliate(db, friend.id, friend.display_name ?? null);
         introduced = (await countReferrals(db, affiliate.id)).total;
-        if (env.FURIM_AMBASSADOR_OFFER_ID) {
-          const { link } = await enrollAffiliateInOffer(db, { affiliateId: affiliate.id, offerId: env.FURIM_AMBASSADOR_OFFER_ID });
-          refUrl = buildReferralUrl(env, link.ref_code);
-        }
+        refUrl = await issueReferralUrl(db, env, affiliate.id);
       }
     } catch (err) {
       console.error('[furim] Ambassador referral URL build failed:', err);
@@ -541,7 +521,6 @@ async function actionAmbassador(
   }
 
   // 1通目: 制度説明＋共有方法を1つのFlexに集約。紹介URLはボタン（コピー/転送）にだけ持たせる。
-  const shareText = refUrl ? referralShareText(refUrl) : '';
   const guide = ambassadorGuide(isFirstPaymentReward(env, Date.now()));
   const urlSection: unknown[] = refUrl
     ? [
@@ -553,12 +532,7 @@ async function actionAmbassador(
         { type: 'separator', margin: 'lg' },
         { type: 'text', text: '紹介URLの発行に失敗しました🙇\n時間をおいて、もう一度リッチメニューの「アンバサダー制度」をタップしてください。', size: 'sm', color: '#C62828', wrap: true, margin: 'lg' },
       ];
-  const footerButtons: unknown[] = refUrl
-    ? [
-        { type: 'button', style: 'primary', action: { type: 'clipboard', label: 'URLをコピー', clipboardText: refUrl } },
-        { type: 'button', style: 'secondary', action: { type: 'uri', label: 'お友達に転送する', uri: `https://line.me/R/share?text=${encodeURIComponent(shareText)}` } },
-      ]
-    : [];
+  const footerButtons: unknown[] = refUrl ? [copyButton(refUrl, 'primary'), shareButton(refUrl, 'secondary')] : [];
   footerButtons.push({ type: 'button', style: 'link', action: { type: 'uri', label: '制度についてHPはコチラ', uri: 'https://furimauto.com/ambassador/index.html' } });
 
   const ambassadorFlex = {
@@ -566,7 +540,7 @@ async function actionAmbassador(
     altText: 'アンバサダー制度のご案内',
     contents: {
       type: 'bubble',
-      hero: { type: 'image', url: 'https://storage.googleapis.com/furimauto_line/images/messageEvent/ambassador.png', size: 'full', aspectRatio: '16:9', aspectMode: 'cover' },
+      hero: { type: 'image', url: AMBASSADOR_IMAGE_URL, size: 'full', aspectRatio: '16:9', aspectMode: 'cover' },
       body: {
         type: 'box',
         layout: 'vertical',

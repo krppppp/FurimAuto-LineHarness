@@ -19,6 +19,7 @@ import {
   referralRetryCutoff,
 } from './referral-store.js';
 import { referralConfirmedText, referralEnteredText } from './referral-messages.js';
+import { pushReferralEntered, type ReferralInviteEnv } from './referral-invite.js';
 import { getFriendByLineUserId, getFriendById, getAffiliateByCode, completeFriendActiveScenarios, getScenarioByName, enrollFriendInScenario, jstNow } from '@line-crm/db';
 import { isKeycodeResetRequest } from './bot-routed-message.js';
 import { fetchItemsGross } from './subscription-amount.js';
@@ -70,7 +71,9 @@ async function resolveAmbassadorCouponName(ambassadorCode: string, env: KeywordA
   }
 }
 
-export type KeywordActionsEnv = ReferralSwitchEnv & {
+export type KeywordActionsEnv = ReferralInviteEnv & {
+  // 紹介成立の通知に紹介URLのボタンを付ける（TB-6405）。'on' のときだけ
+  FURIM_REFERRAL_NEXT_BUTTON?: string;
   STRIPE_SECRET_KEY?: string;
   DB?: D1Database;
   FURIM_EXT_CACHE?: ExtCache;
@@ -314,7 +317,7 @@ export async function processReferral(
     const text = !firstPayment
       ? await applyRewardOnRegister(targetDb, env.STRIPE_SECRET_KEY, { ambassadorFriendId: ambassadorFriend.id, ambassadorStripeID, couponName: ambassadorCouponName, introducedName: name })
       : referralEnteredText(name, ambassadorCouponName ? { couponName: ambassadorCouponName } : { hold: rewardHold === 'limit' ? 'limit' : 'no_plan' });
-    await lineClient.pushMessage(ambassadorLineUserId, [{ type: 'text', text } as never]);
+    await pushReferralEntered(lineClient, targetDb, env, { friend: ambassadorFriend, lineUserId: ambassadorLineUserId, customerId: ambassadorStripeID, text });
   }
 
   // シナリオ切り替え: 通常シナリオを完了させ、Referralシナリオに登録

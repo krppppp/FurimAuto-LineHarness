@@ -102,7 +102,7 @@ export async function processStripeEvent(
     friendId = friend?.id ?? null;
   }
 
-  const actionEnv = { lineAccessToken: env.LINE_CHANNEL_ACCESS_TOKEN, stripeSecretKey: env.STRIPE_SECRET_KEY, richMenuMemberHome: env.RICHMENU_MEMBER_HOME, richMenuDefaultHome: env.RICHMENU_DEFAULT_HOME };
+  const actionEnv = { lineAccessToken: env.LINE_CHANNEL_ACCESS_TOKEN, stripeSecretKey: env.STRIPE_SECRET_KEY, richMenuMemberHome: env.RICHMENU_MEMBER_HOME, richMenuDefaultHome: env.RICHMENU_DEFAULT_HOME, referral: env };
 
   // ──────────────────────────────────────────
   // invoice.payment_succeeded

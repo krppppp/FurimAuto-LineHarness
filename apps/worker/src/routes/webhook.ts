@@ -33,7 +33,7 @@ import { withOutgoingLog } from '../utils/message-log.js';
 import { notifyStaffOfIncomingMessage } from '../services/push-notify.js';
 import { isIgnoredFriend } from '../furim/ignored-friend.js';
 
-type WebhookEnv = RichMenuEnv & FurimActionsEnv & { LIFF_URL?: string; AI?: AIChatEnv['AI']; GITHUB_PAT?: string; VAPID_PUBLIC_KEY?: string; VAPID_PRIVATE_KEY?: string; VAPID_SUBJECT?: string; WORKER_NAME?: string; FURIM_TICKET_LIFF_URL?: string; FURIM_TICKET_PRICE_IDS?: string; FURIM_EXT_CACHE?: KVNamespace; FURIM_ANNUAL_PREPAY_COUPON_ID?: string };
+type WebhookEnv = RichMenuEnv & FurimActionsEnv & { LIFF_URL?: string; AI?: AIChatEnv['AI']; GITHUB_PAT?: string; VAPID_PUBLIC_KEY?: string; VAPID_PRIVATE_KEY?: string; VAPID_SUBJECT?: string; WORKER_NAME?: string; FURIM_TICKET_LIFF_URL?: string; FURIM_TICKET_PRICE_IDS?: string; FURIM_EXT_CACHE?: KVNamespace; FURIM_ANNUAL_PREPAY_COUPON_ID?: string; FURIM_REFERRAL_NEXT_BUTTON?: string };
 import type { Env } from '../index.js';
 
 const webhook = new Hono<Env>();
@@ -643,7 +643,7 @@ async function handleEvent(
         ? 'もう一度「キーコードリセット」と送信してください'
         : 'もう一度お試しください';
       await runHandlerSafely('handleKeywordAction', loggingClient, userId, retryHint, () =>
-        handleKeywordAction(loggingClient, userId, event.replyToken, incomingText, { STRIPE_SECRET_KEY: env.STRIPE_SECRET_KEY, FURIM_EXT_CACHE: env.FURIM_EXT_CACHE, LIFF_URL: env.LIFF_URL, WORKER_NAME: env.WORKER_NAME, FURIM_REFERRAL_FIRST_PAYMENT_FROM: env.FURIM_REFERRAL_FIRST_PAYMENT_FROM }, db, event.timestamp), db);
+        handleKeywordAction(loggingClient, userId, event.replyToken, incomingText, { STRIPE_SECRET_KEY: env.STRIPE_SECRET_KEY, FURIM_EXT_CACHE: env.FURIM_EXT_CACHE, LIFF_URL: env.LIFF_URL, WORKER_NAME: env.WORKER_NAME, FURIM_REFERRAL_FIRST_PAYMENT_FROM: env.FURIM_REFERRAL_FIRST_PAYMENT_FROM, FURIM_REFERRAL_NEXT_BUTTON: env.FURIM_REFERRAL_NEXT_BUTTON, FURIM_REFERRAL_PAGE_URL: env.FURIM_REFERRAL_PAGE_URL, FURIM_AMBASSADOR_OFFER_ID: env.FURIM_AMBASSADOR_OFFER_ID, WORKER_PUBLIC_URL: workerUrl, WORKER_URL: env.WORKER_URL }, db, event.timestamp), db);
       return;
     }
 

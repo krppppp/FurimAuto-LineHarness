@@ -157,6 +157,8 @@ export type Env = {
     FURIM_REFERRAL_FIRST_PAYMENT_FROM?: string;
     // 紹介URLの行き先（友達向けページ。例 https://furimauto.com/lp/friend/）。未設定なら /auth/line のまま。変わるのは、これから発行する URL だけ
     FURIM_REFERRAL_PAGE_URL?: string;
+    // 紹介成立の通知に紹介URLのボタンを付ける（furim/referral-invite.ts・TB-6405）。'on' のときだけ。未設定なら文字の通知のまま
+    FURIM_REFERRAL_NEXT_BUTTON?: string;
     // コピー出品チケット決済 LIFF と単価別 PriceID（furim/ticket-checkout.ts。環境ごとに別値）
     FURIM_TICKET_LIFF_URL?: string;
     FURIM_TICKET_PRICE_IDS?: string;

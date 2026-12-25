@@ -36,6 +36,7 @@ import { LineClient } from '@line-crm/line-sdk';
 import type { Message } from '@line-crm/line-sdk';
 import { sendAdConversions } from './ad-conversion.js';
 import { isIgnoredFriend } from '../furim/ignored-friend.js';
+import { withReferralInvite, type ReferralInviteEnv } from '../furim/referral-invite.js';
 
 export interface EventPayload {
   friendId?: string;
@@ -55,6 +56,8 @@ export interface ActionEnv {
   lineAccountId?: string | null;
   richMenuMemberHome?: string;
   richMenuDefaultHome?: string;
+  // send_messages の referral_invite（本人の紹介URL入りカード・TB-6405）
+  referral?: ReferralInviteEnv;
 }
 
 /**
@@ -565,15 +568,27 @@ async function executeAction(
           return { type: 'text', text: content } as Message;
         });
 
-      let messages: Message[];
+      let configs: Array<{ messageType: string; content: string; altText?: string | null }>;
       const templateId = action.params.template_id as string | undefined;
       if (templateId) {
         const msgRows = await resolveTemplateMessages(db, templateId);
-        messages = buildLineMessages(msgRows.map((m: MessageRow) => ({ messageType: m.message_type, content: m.content, altText: m.alt_text })));
+        configs = msgRows.map((m: MessageRow) => ({ messageType: m.message_type, content: m.content, altText: m.alt_text }));
       } else {
-        const msgConfigs = action.params.messages as Array<{ messageType: string; content: string; altText?: string }>;
-        messages = buildLineMessages(msgConfigs);
+        configs = action.params.messages as typeof configs;
       }
+      const plain = buildLineMessages(configs);
+      let messages = await withReferralInvite(db, env.referral, friendId, configs, plain);
+      const push = async () => {
+        try {
+          await lineClient.pushMessage(friend.line_user_id, messages, { retryKey: deliveryRetryKey });
+        } catch (err) {
+          // カードの形が LINE に断られると、同じ便のほかの案内も届かない。文字に替えて同じキーで送り直す
+          if (messages === plain || !String(err).includes('LINE API error: 400')) throw err;
+          console.error('[event-bus] 紹介カードを LINE に断られたため、文字で送ります:', friendId, err);
+          messages = plain;
+          await lineClient.pushMessage(friend.line_user_id, messages, { retryKey: deliveryRetryKey });
+        }
+      };
       let deliveryType: 'reply' | 'push';
       if (payload.replyToken) {
         try {
@@ -583,14 +598,14 @@ async function executeAction(
         } catch (err: unknown) {
           const errMsg = err instanceof Error ? err.message : String(err);
           if (errMsg.includes('400') || errMsg.includes('Invalid reply token')) {
-            await lineClient.pushMessage(friend.line_user_id, messages, { retryKey: deliveryRetryKey });
+            await push();
             deliveryType = 'push';
           } else {
             throw err;
           }
         }
       } else {
-        await lineClient.pushMessage(friend.line_user_id, messages, { retryKey: deliveryRetryKey });
+        await push();
         deliveryType = 'push';
       }
       for (const m of messages) {

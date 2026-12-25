@@ -31,10 +31,10 @@ export function withOutgoingLog(client: LineClient, db: D1Database, friendId: st
   return new Proxy(client, {
     get(target, prop, receiver) {
       if (prop === 'replyMessage' || prop === 'pushMessage') {
-        return async (first: string, messages: Message[]) => {
+        return async (first: string, messages: Message[], opts?: { retryKey?: string }) => {
           const isPush = prop === 'pushMessage';
           const result = isPush
-            ? await target.pushMessage(first, messages)
+            ? await (opts ? target.pushMessage(first, messages, opts) : target.pushMessage(first, messages))
             : await target.replyMessage(first, messages);
 
           // push の first は宛先の lineUserId。ラップ対象と違う相手なら、その人の履歴へ入れる。
