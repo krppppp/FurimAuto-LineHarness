@@ -1,4 +1,4 @@
-// ステップ配信の 1 通を、送る直前に D1 で条件を見て別の文に入れ替える（TB-5668・TB-5744）。
+// ステップ配信の 1 通を、送る直前に D1 で条件を見て別の文に入れ替える（TB-5668・TB-5744・TB-5946）。
 // - 同じステップの中身だけを差し替えるので、進み具合・次の配信日時・ほかの日の通は変わらない
 // - 判定・記録・文の読み取りのどれかに失敗したら今の通を送る
 // - 決めた方を送る前に記録し、送り直しでも同じ方を使う。再送キーは文が違っても同じなので、2 通は届かない
@@ -6,8 +6,11 @@ import { jstNow } from '@line-crm/db';
 import { getFurimCustomer, parseJstDateTime } from './customer-store.js';
 import { EXCLUDED_LINE_IDS } from './segments.js';
 
-/** 入れ替えの対象のステップ → 入れ替えた文を送る自動化の回数の上限。ここに無いステップでは何も読まない */
-export const SWAP_STEPS: ReadonlyMap<string, number> = new Map([
+/** 入れ替えの対象のステップ → 入れ替えた文を送る相手（数は自動化の回数の上限）。ここに無いステップでは何も読まない */
+export const SWAP_STEPS: ReadonlyMap<string, number | 'key_unissued'> = new Map<string, number | 'key_unissued'>([
+  // 追加の 30 分後（step_order 0）: キーコードをまだ発行していない人に「受け取る」を案内する
+  ['b34b4c32-0af5-4ad4-aa91-ba7e47dfc0da', 'key_unissued'], // prod
+  ['43e6c751-8c27-476b-8729-bd0c568ecffd', 'key_unissued'], // dev
   // 翌日 13:00（step_order 2）: まだ 0 回の人に値下げを 1 商品だけ試してもらう
   ['4891d8a3-5726-41fa-8849-3fa69ffec0e6', 0], // prod
   ['44057fdf-b2d0-428e-b74f-956d678ba9ca', 0], // dev
@@ -16,17 +19,19 @@ export const SWAP_STEPS: ReadonlyMap<string, number> = new Map([
   ['b25c7fb1-a56c-4618-8f2d-be70dc4ca747', 2], // dev
 ]);
 
-export type SwapReason = 'match' | 'no_customer' | 'internal' | 'key_inactive' | 'expired' | 'paid' | 'reserved' | 'used' | 'error' | 'rejected';
+export type SwapReason = 'match' | 'no_customer' | 'internal' | 'key_inactive' | 'issued' | 'expired' | 'paid' | 'reserved' | 'used' | 'error' | 'rejected';
 export type StepSwap = { retryKey: string; content: string | null; recorded: boolean };
 
 type Target = { friendScenarioId: string; stepId: string; friendId: string; lineUserId: string };
 
-/** お試し中で未払い・自動化が maxRuns 回以下・予約の実行なしの人か。ブロックしている人は呼び出し元が先に外している */
-export async function judgeSwap(db: D1Database, lineUserId: string, maxRuns: number, nowMs = Date.now()): Promise<SwapReason> {
+/** お試し中で未払いの人のうち、rule に合う人か。ブロックしている人は呼び出し元が先に外している */
+export async function judgeSwap(db: D1Database, lineUserId: string, rule: number | 'key_unissued', nowMs = Date.now()): Promise<SwapReason> {
   const c = await getFurimCustomer(db, lineUserId);
   if (!c) return 'no_customer';
   if (EXCLUDED_LINE_IDS.has(lineUserId) || (c.survey_answer ?? '').trim() === 'サブアカウント') return 'internal';
-  if (!(c.key_code ?? '').trim() || c.device_activated !== 1) return 'key_inactive';
+  // key_code は友だち追加のときに作られるので、発行したかは key_code_issued で見る
+  if (rule === 'key_unissued' && c.key_code_issued === 1) return 'issued';
+  if (!(c.key_code ?? '').trim() || (rule !== 'key_unissued' && c.device_activated !== 1)) return 'key_inactive';
   const end = parseJstDateTime(c.subscription_end_at);
   if (end == null || end <= nowMs) return 'expired';
   if ((c.plan_label ?? '').trim() || (c.subscription_id ?? '').trim()) return 'paid';
@@ -35,6 +40,7 @@ export async function judgeSwap(db: D1Database, lineUserId: string, maxRuns: num
     .bind(lineUserId)
     .first();
   if (paid) return 'paid';
+  if (rule === 'key_unissued') return 'match';
   const runs = await db
     .prepare(
       `SELECT COUNT(*) AS runs, COALESCE(SUM(CASE WHEN options LIKE '%isReservation%' THEN 1 ELSE 0 END), 0) AS reserved
@@ -44,7 +50,7 @@ export async function judgeSwap(db: D1Database, lineUserId: string, maxRuns: num
     .first<{ runs: number; reserved: number }>();
   if (!runs) throw new Error('furim_execution_logs の件数が読めない');
   if (runs.reserved > 0) return 'reserved';
-  return runs.runs > maxRuns ? 'used' : 'match';
+  return runs.runs > rule ? 'used' : 'match';
 }
 
 export function isFlexMessageJson(content: string): boolean {
@@ -66,8 +72,8 @@ async function retryKeyOf(t: Target): Promise<string> {
 
 /** 対象のステップでなければ null。content が null なら今の通を送る */
 export async function resolveStepSwap(db: D1Database, t: Target): Promise<StepSwap | null> {
-  const maxRuns = SWAP_STEPS.get(t.stepId);
-  if (maxRuns === undefined) return null;
+  const rule = SWAP_STEPS.get(t.stepId);
+  if (rule === undefined) return null;
   const retryKey = await retryKeyOf(t);
   try {
     const row = await db
@@ -77,7 +83,7 @@ export async function resolveStepSwap(db: D1Database, t: Target): Promise<StepSw
     if (row?.enabled !== 1) return { retryKey, content: null, recorded: false };
     if (!isFlexMessageJson(row.message_content)) throw new Error('入れ替える文が Flex の形になっていない');
 
-    const reason = await judgeSwap(db, t.lineUserId, maxRuns);
+    const reason = await judgeSwap(db, t.lineUserId, rule);
     await db
       .prepare(
         `INSERT INTO furim_step_swap_sends (friend_scenario_id, step_id, friend_id, variant, reason, decided_at)

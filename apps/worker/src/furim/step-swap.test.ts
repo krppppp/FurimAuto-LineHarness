@@ -9,17 +9,21 @@ import { buildSql, TEXT } from '../../../../scripts/step14-price-reserve-sql.mjs
 // @ts-expect-error 型定義の無い mjs
 import { buildSql as buildDay1Sql, IMAGE, TEXT as DAY1_TEXT } from '../../../../scripts/step2-first-run-sql.mjs';
 
+// @ts-expect-error 型定義の無い mjs
+import { buildSql as buildKeySql, BUTTON_MESSAGE, TEXT as KEY_TEXT } from '../../../../scripts/step0-keycode-sql.mjs';
+
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 const read = (p: string) => readFileSync(fileURLToPath(new URL(`../../../../packages/db/${p}`, import.meta.url).href), 'utf8');
 
 const STEP = '28b01035-9411-43d9-a0e0-6f02b80b2d22';
 const DAY1_STEP = '4891d8a3-5726-41fa-8849-3fa69ffec0e6';
+const KEY_STEP = 'b34b4c32-0af5-4ad4-aa91-ba7e47dfc0da';
 const WORKER_URL = 'https://line-harness-prod.furimuato.workers.dev';
 const NOW = new Date('2027-01-10T09:01:00+09:00');
 const BASE = { type: 'flex', altText: '今の通', contents: { type: 'bubble', body: { type: 'box', layout: 'vertical', contents: [{ type: 'text', text: '今の通' }] } } };
 const SWAP_ALT = TEXT.altText as string;
 
-function setup(opts: { enabled?: number | null; content?: string; customer?: Record<string, unknown> | null; stepId?: string; day1?: boolean } = {}) {
+function setup(opts: { enabled?: number | null; content?: string; customer?: Record<string, unknown> | null; stepId?: string; day1?: boolean; min30?: boolean } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = OFF');
   const schema = read('schema.sql');
@@ -41,6 +45,7 @@ function setup(opts: { enabled?: number | null; content?: string; customer?: Rec
   sqlite.exec("INSERT INTO scenarios (id, name, trigger_type, is_active, delivery_mode) VALUES ('s', '統合版', 'manual', 1, 'elapsed')");
   const step = sqlite.prepare("INSERT INTO scenario_steps (id, scenario_id, step_order, message_type, message_content, offset_days, delivery_time) VALUES (?, 's', ?, 'flex', ?, ?, ?)");
   const base = JSON.stringify(BASE);
+  if (opts.min30) sqlite.prepare("INSERT INTO scenario_steps (id, scenario_id, step_order, message_type, message_content, offset_days, offset_minutes) VALUES (?, 's', 0, 'flex', ?, 0, 30)").run(KEY_STEP, base);
   step.run('st1', 1, base, 1, '09:00');
   step.run(DAY1_STEP, 2, base, 1, '13:00');
   step.run('st3', 3, base, 2, '09:00');
@@ -50,12 +55,13 @@ function setup(opts: { enabled?: number | null; content?: string; customer?: Rec
   sqlite.exec("INSERT INTO friends VALUES ('f1', 'U1', '名前', NULL, NULL, 1, '{}')");
   sqlite.exec("INSERT INTO friend_scenarios (id, friend_id, scenario_id, current_step_order, status, started_at, next_delivery_at) VALUES ('fs1', 'f1', 's', 13, 'active', '2027-01-02T12:00:00.000+09:00', '2027-01-10T09:00:00.000+09:00')");
   if (opts.day1) sqlite.exec("UPDATE friend_scenarios SET current_step_order = 1, started_at = '2027-01-09T12:00:00.000+09:00', next_delivery_at = '2027-01-10T13:00:00.000+09:00'");
+  if (opts.min30) sqlite.exec("UPDATE friend_scenarios SET current_step_order = -1, started_at = '2027-01-10T12:30:00.000+09:00', next_delivery_at = '2027-01-10T13:00:00.000+09:00'");
   if (opts.customer !== null) {
-    const c = { key_code: '2weektrial_x', device_activated: 1, subscription_end_at: '2027-01-16T12:00:00+09:00', plan_label: null, subscription_id: null, survey_answer: 'YouTube', ...opts.customer };
-    sqlite.prepare("INSERT INTO furim_customers (line_user_id, key_code, device_activated, subscription_end_at, plan_label, subscription_id, survey_answer, created_at, updated_at) VALUES ('U1', ?, ?, ?, ?, ?, ?, 'x', 'x')").run(...(Object.values(c) as never[]));
+    const c = { key_code: '2weektrial_x', device_activated: 1, subscription_end_at: '2027-01-16T12:00:00+09:00', plan_label: null, subscription_id: null, survey_answer: 'YouTube', key_code_issued: 0, ...opts.customer };
+    sqlite.prepare("INSERT INTO furim_customers (line_user_id, key_code, device_activated, subscription_end_at, plan_label, subscription_id, survey_answer, key_code_issued, created_at, updated_at) VALUES ('U1', ?, ?, ?, ?, ?, ?, ?, 'x', 'x')").run(...(Object.values(c) as never[]));
   }
   if (opts.enabled !== null) {
-    sqlite.exec(opts.day1 ? buildDay1Sql('prod', 'abc1234') : buildSql('prod', 'abc1234'));
+    sqlite.exec(opts.min30 ? buildKeySql('prod') : opts.day1 ? buildDay1Sql('prod', 'abc1234') : buildSql('prod', 'abc1234'));
     sqlite.prepare('UPDATE furim_step_swaps SET enabled = ?').run(opts.enabled ?? 1);
     if (opts.content !== undefined) sqlite.prepare('UPDATE furim_step_swaps SET message_content = ?').run(opts.content);
   }
@@ -88,7 +94,7 @@ function setup(opts: { enabled?: number | null; content?: string; customer?: Rec
       line.after?.();
     },
   } as unknown as LineClient;
-  const run = () => processStepDeliveries({ prepare } as unknown as D1Database, client, opts.day1 ? WORKER_URL : undefined);
+  const run = () => processStepDeliveries({ prepare } as unknown as D1Database, client, opts.day1 || opts.min30 ? WORKER_URL : undefined);
   const log = (n: number, options: string | null = '{"m_relist":true}') => {
     for (let i = 0; i < n; i++) sqlite.prepare("INSERT INTO furim_execution_logs (id, line_user_id, options, dedupe_key, payload, created_at) VALUES (?, 'U1', ?, ?, '{}', 'x')").run(crypto.randomUUID(), options, crypto.randomUUID());
   };
@@ -258,6 +264,63 @@ describe('翌日 13:00 の通の入れ替え', () => {
     const t = setup({ day1: true, enabled: 0 });
     await t.run();
     expect([t.delivered, t.record(), t.progress()]).toEqual([['今の通'], [], NEXT_DAY1]);
+  });
+});
+
+describe('友だち追加の 30 分後の通の入れ替え', () => {
+  const NEXT_KEY = { o: 0, status: 'active', h: '2027-01-11T09' };
+  const min30 = (customer?: Record<string, unknown> | null, enabled?: number) =>
+    setup({ min30: true, enabled, customer: customer === null ? null : { device_activated: 0, ...customer } });
+  beforeEach(() => vi.setSystemTime(new Date('2027-01-10T13:01:00+09:00')));
+
+  it('未発行の人には新しい文だけが 1 通届き、ボタンはキーコード発行を送り、次の日へ進む', async () => {
+    const t = min30();
+    await t.run();
+    expect(t.delivered).toEqual([KEY_TEXT.altText]);
+    expect(t.record()).toEqual([{ variant: 'swap', reason: 'match', sent: 1 }]);
+    expect(t.progress()).toEqual(NEXT_KEY);
+    const logged = t.sqlite.prepare('SELECT scenario_step_id s, content c FROM messages_log').all() as Array<{ s: string; c: string }>;
+    expect(logged.map((l) => l.s)).toEqual([KEY_STEP]);
+    expect(logged[0].c).toContain(BUTTON_MESSAGE);
+    expect(logged[0].c).not.toContain('アンケート');
+    await t.run();
+    expect(t.delivered).toHaveLength(1);
+  });
+
+  it.each([
+    ['発行済みの', { key_code_issued: 1 }, 'issued'],
+    ['発行して使い始めた', { key_code_issued: 1, device_activated: 1 }, 'issued'],
+    ['顧客の行が無い', null, 'no_customer'],
+    ['キーコードがまだ作られていない', { key_code: '' }, 'key_inactive'],
+    ['お試しが切れている', { subscription_end_at: '2027-01-10T09:00:00+09:00' }, 'expired'],
+    ['有料プランに入っている', { plan_label: 'PBプラン:x' }, 'paid'],
+    ['サブアカウントの', { survey_answer: 'サブアカウント' }, 'internal'],
+  ])('%s人には今の通だけが 1 通届く', async (_n, customer, reason) => {
+    const t = min30(customer);
+    await t.run();
+    expect(t.delivered).toEqual(['今の通']);
+    expect(t.record()).toEqual([{ variant: 'base', reason, sent: 1 }]);
+    expect(t.progress()).toEqual(NEXT_KEY);
+  });
+
+  it('読み取りに失敗したら今の通だけが届く', async () => {
+    const t = min30();
+    t.failOn.push(/FROM furim_customers/);
+    await t.run();
+    expect([t.delivered, t.record(), t.progress()]).toEqual([['今の通'], [{ variant: 'base', reason: 'error', sent: 1 }], NEXT_KEY]);
+  });
+
+  it('止めているときは未発行の人にも今の通だけが届く', async () => {
+    const t = min30({}, 0);
+    await t.run();
+    expect([t.delivered, t.record(), t.progress()]).toEqual([['今の通'], [], NEXT_KEY]);
+  });
+
+  it('ブロックしている人には何も届かない', async () => {
+    const t = min30();
+    t.sqlite.exec('UPDATE friends SET is_following = 0');
+    await t.run();
+    expect([t.delivered, t.record()]).toEqual([[], []]);
   });
 });
 
