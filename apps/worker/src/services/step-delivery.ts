@@ -16,6 +16,7 @@ import type { LineClient } from '@line-crm/line-sdk';
 import type { Message } from '@line-crm/line-sdk';
 import { jitterDeliveryTime, addJitter, sleep } from './stealth.js';
 import { isIgnoredFriend } from '../furim/ignored-friend.js';
+import { SWAP_STEPS, markSwapSent, recordBase, resolveStepSwap } from '../furim/step-swap.js';
 
 /**
  * Replace template variables in message content.
@@ -255,27 +256,53 @@ async function processSingleDelivery(
   // リンクの所有アカウントは実際に配信するアカウント (= friend の account) に合わせる
   const friendAccountId = (friend as unknown as Record<string, string | null>).line_account_id;
 
-  const builtMessages: Message[] = [];
-  const logRows: { stepId: string; templateIdAtSend: string | null; message: Message }[] = [];
-  for (const step of bundleSteps) {
+  // furim: 対象の 1 通だけ、条件に合う人には別の文を送る（furim/step-swap.ts）。それ以外のステップでは null
+  const swapStep = bundleSteps.find((s) => SWAP_STEPS.has(s.id));
+  const swapTarget = swapStep && { friendScenarioId: fs.id, stepId: swapStep.id, friendId: friend.id, lineUserId: friend.line_user_id };
+  const swap = swapTarget ? await resolveStepSwap(db, swapTarget) : null;
+
+  const buildStep = async (step: (typeof steps)[number], swapContent: string | null) => {
     // Resolve template_id → templates table (参照型). template_id 未設定なら step 値そのまま。
-    const resolved = await resolveStepContent(db, step);
+    const resolved = swapContent
+      ? { messageType: 'flex', messageContent: swapContent, templateIdAtSend: null }
+      : await resolveStepContent(db, step);
     const expandedContent = expandVariables(resolved.messageContent, friendWithMeta, workerUrl, resolved.messageType);
     // Auto-wrap URLs with tracking links (text with URLs → Flex with button)
     let trackedType: string = resolved.messageType;
     let trackedContent = expandedContent;
     if (workerUrl) {
       const { autoTrackContent, appendFriendToTrackedLinks } = await import('./auto-track.js');
-      const tracked = await autoTrackContent(db, resolved.messageType, expandedContent, workerUrl, {
-        lineAccountId: friendAccountId ?? null,
-      });
+      // 入れ替える文は計測リンクを最初から持つ。自動の書き換えに通すと画像の URL まで /t/ になり、表示がクリックに数えられる
+      const tracked = swapContent
+        ? { messageType: resolved.messageType, content: expandedContent }
+        : await autoTrackContent(db, resolved.messageType, expandedContent, workerUrl, {
+            lineAccountId: friendAccountId ?? null,
+          });
       trackedType = tracked.messageType;
       // Per-friend push → bake f=<friendId> into /t links so clicks attribute
       // without the LIFF identification hop (no consent screen on first tap).
       trackedContent = await appendFriendToTrackedLinks(db, tracked.content, workerUrl, friend.id);
     }
-    builtMessages.push(buildMessage(trackedType, trackedContent));
-    logRows.push({ stepId: step.id, templateIdAtSend: resolved.templateIdAtSend, message: builtMessages[builtMessages.length - 1] });
+    const message = buildMessage(trackedType, trackedContent);
+    if (swapContent && message.type !== 'flex') throw new Error('入れ替える文を Flex にできない');
+    return { stepId: step.id, templateIdAtSend: resolved.templateIdAtSend, message };
+  };
+  const buildAll = async (swapContent: string | null) => {
+    const rows: { stepId: string; templateIdAtSend: string | null; message: Message }[] = [];
+    for (const step of bundleSteps) rows.push(await buildStep(step, step === swapStep ? swapContent : null));
+    return rows;
+  };
+
+  let swapped = !!swap?.content;
+  let logRows: Awaited<ReturnType<typeof buildAll>>;
+  try {
+    logRows = await buildAll(swap?.content ?? null);
+  } catch (err) {
+    if (!swapped || !swapTarget) throw err;
+    console.error(`[step-swap] 入れ替える文を組めないので今の通を送る friend=${friend.id}:`, err);
+    swapped = false;
+    await recordBase(db, swapTarget, 'error');
+    logRows = await buildAll(null);
   }
 
   // Resolve the correct LINE client for this friend's account
@@ -288,7 +315,21 @@ async function processSingleDelivery(
       deliveryClient = new LC(account.channel_access_token);
     }
   }
-  await deliveryClient.pushMessage(friend.line_user_id, builtMessages);
+  const push = () =>
+    swap
+      ? deliveryClient.pushMessage(friend.line_user_id, logRows.map((r) => r.message), { retryKey: swap.retryKey })
+      : deliveryClient.pushMessage(friend.line_user_id, logRows.map((r) => r.message));
+  try {
+    await push();
+  } catch (err) {
+    // 400 は LINE が受け付けていないと分かる失敗。それ以外（届いたか不明）は次の回に同じ文・同じ再送キーで送り直す
+    if (!swapped || !swapTarget || !/^LINE API error: 400\b/.test(err instanceof Error ? err.message : '')) throw err;
+    console.error(`[step-swap] 入れ替えた文を LINE が受け付けないので今の通を送る friend=${friend.id}:`, err);
+    await recordBase(db, swapTarget, 'rejected');
+    logRows = await buildAll(null);
+    await push();
+  }
+  if (swap?.recorded && swapTarget) await markSwapSent(db, swapTarget);
 
   // Log what we actually pushed: variables expanded, URLs auto-tracked, AND
   // any cleanEmptyNodes() mutation or parse-failure text fallback applied by
@@ -327,7 +368,7 @@ async function processSingleDelivery(
       console.error(`[scenario] tag attach failed step=${step.id}:`, err);
     }
   }
-  return builtMessages.length;
+  return logRows.length;
 }
 
 /** Supported scenario step condition_type values evaluated at delivery time. */
