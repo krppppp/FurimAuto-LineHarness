@@ -592,6 +592,7 @@ async function handleEvent(
           STRIPE_SECRET_KEY: buttonEnv.STRIPE_SECRET_KEY,
           FURIM_EXT_CACHE: buttonEnv.FURIM_EXT_CACHE,
           PLAN_BUILDER_LIFF_URL: buttonEnv.PLAN_BUILDER_LIFF_URL,
+          WORKER_PUBLIC_URL: buttonEnv.WORKER_PUBLIC_URL || workerUrl,
           WORKER_NAME: buttonEnv.WORKER_NAME,
           FURIM_TICKET_LIFF_URL: buttonEnv.FURIM_TICKET_LIFF_URL,
           FURIM_TICKET_PRICE_IDS: buttonEnv.FURIM_TICKET_PRICE_IDS,
@@ -747,7 +748,21 @@ async function handleEvent(
         console.error('[webhook] セミナーの聞きたい内容（その他）の記録に失敗:', userId, e);
       }
     }
-    if (cancellationFreeText || seminarTopicNote) {
+    // お試し終了後の「合わなかった・ほかの理由」（TB-6004）: 押してから 24 時間以内の最初の自由文を控える。扱いは解約理由と同じ
+    let trialEndFreeText = false;
+    if (!isBotRoutedMessage && !cancellationFreeText && !seminarTopicNote) {
+      try {
+        const { recordTrialEndReasonText } = await import('../furim/trial-end-reason.js');
+        trialEndFreeText = await recordTrialEndReasonText(db, userId, incomingText, async () => !!(await findExactAutoReply(db, incomingText, lineAccountId)));
+        if (trialEndFreeText) {
+          const { CANCELLATION_FREE_TEXT_REPLY } = await import('../furim/cancellation-reason.js');
+          await loggingClient.replyMessage(event.replyToken, [{ type: 'text', text: CANCELLATION_FREE_TEXT_REPLY } as never]);
+        }
+      } catch (e) {
+        console.error('[webhook] お試し終了後の理由（自由記述）の記録に失敗:', userId, e);
+      }
+    }
+    if (cancellationFreeText || seminarTopicNote || trialEndFreeText) {
       // お礼の送信が失敗していてもここは通す（人に届かないのが一番まずい）
       await upsertChatOnMessage(db, friend.id);
       if (env) {

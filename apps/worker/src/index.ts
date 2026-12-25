@@ -1274,6 +1274,14 @@ async function scheduled(
     );
   }
 
+  // お試しが終わった翌日 19:00 に理由を 1 問だけ聞く（TB-6004）。furim_trial_end_survey.enabled が 1 のときだけ動く
+  jobs.push(
+    import('./furim/trial-end-reason.js')
+      .then(({ sendTrialEndQuestions }) => sendTrialEndQuestions(env.DB, defaultLineClient, event.scheduledTime))
+      .then((r) => { if (r.sent || r.rejected || r.failed) console.log('[cron] trial-end-reason', JSON.stringify(r)); })
+      .catch((err) => console.error('[cron] trial-end-reason error:', err)),
+  );
+
   await Promise.allSettled(jobs);
 
   // Fetch broadcast insights (runs daily, self-throttled)
