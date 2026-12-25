@@ -72,6 +72,7 @@ import { furimMasters } from './routes/furim-masters.js';
 import { furimAdmin } from './routes/furim-admin.js';
 import { furimDashboard } from './routes/furim-dashboard.js';
 import { furimAnnualPrepay } from './routes/furim-annual-prepay.js';
+import { furimTalk } from './routes/furim-talk.js';
 import { extApi } from './routes/ext-api.js';
 import { furimBackfill } from './routes/furim-backfill.js';
 import { processPendingCouponNotifications } from './services/coupon-notifications.js';
@@ -273,6 +274,7 @@ app.route('/', furimMasters);
 app.route('/', furimAdmin);
 app.route('/', furimDashboard);
 app.route('/', furimAnnualPrepay);
+app.route('/', furimTalk);
 app.route('/', extApi);
 app.route('/', furimBackfill);
 app.route('/', planBuilder);
@@ -1280,6 +1282,14 @@ async function scheduled(
       .then(({ sendTrialEndQuestions }) => sendTrialEndQuestions(env.DB, defaultLineClient, event.scheduledTime))
       .then((r) => { if (r.sent || r.rejected || r.failed) console.log('[cron] trial-end-reason', JSON.stringify(r)); })
       .catch((err) => console.error('[cron] trial-end-reason error:', err)),
+  );
+
+  // 1 対 1 の 30 分の前日の知らせ（TB-6407）。誘いは processStepDeliveries の中で送る
+  jobs.push(
+    import('./furim/talk.js')
+      .then(({ sendTalkReminders, talkPageUrl }) => sendTalkReminders(env.DB, defaultLineClient, talkPageUrl(env.LIFF_URL), event.scheduledTime))
+      .then((sent) => { if (sent) console.log('[cron] talk reminders', sent); })
+      .catch((err) => console.error('[cron] talk reminder error:', err)),
   );
 
   await Promise.allSettled(jobs);

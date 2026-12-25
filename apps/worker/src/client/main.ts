@@ -13,6 +13,7 @@
  *   ?redirect=x       — redirect after linking (for wrapped URLs)
  *   ?page=book        — booking page (calendar slot picker, Google Calendar)
  *   ?page=salon-book  — salon booking flow (React, dynamic-imported)
+ *   ?page=talk        — 1 対 1 の 30 分の予約 (React, dynamic-imported)
  *   ?page=affiliate   — affiliate self-serve page (React, dynamic-imported)
  */
 
@@ -513,6 +514,19 @@ async function initEventBooking(initialKind: 'detail' | 'history'): Promise<void
   mountEventBooking(container, ctx, initial);
 }
 
+// ─── 1 対 1 の 30 分の予約 (React, dynamic-imported) ──────
+
+async function initTalk(): Promise<void> {
+  const idToken = liff.getIDToken();
+  const container = document.getElementById('app');
+  if (!idToken || !container) {
+    showError('LINEの確認ができませんでした。画面を閉じて、LINEのトークからもう一度開いてください。');
+    return;
+  }
+  const { mountTalk } = await import('./talk/main.js');
+  mountTalk(container, idToken);
+}
+
 // ─── Affiliate self-serve (React, dynamic-imported) ──────
 
 async function initAffiliate(): Promise<void> {
@@ -611,6 +625,8 @@ async function main() {
       await initEventBooking('detail');
     } else if (page === 'event-me') {
       await initEventBooking('history');
+    } else if (page === 'talk') {
+      await initTalk();
     } else if (page === 'affiliate') {
       await initAffiliate();
     } else if (page === 'form') {
