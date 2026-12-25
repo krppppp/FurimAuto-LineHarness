@@ -29,6 +29,8 @@ export type FurimActionsEnv = ReferralSwitchEnv & {
   FURIM_AMBASSADOR_OFFER_ID?: string;
   // 紹介URLの行き先（友達向けページ）。未設定なら /auth/line のまま
   FURIM_REFERRAL_PAGE_URL?: string;
+  // 「料金を下げて続ける」（plan-down.ts・TB-5779）。未設定なら止まっている
+  FURIM_PLAN_DOWN?: string;
 };
 
 const PREFIX = '【リッチメニュー】';
@@ -415,13 +417,30 @@ async function actionMemberPage(
 
   const portal = await portalRes.json() as { url: string };
   console.log('[furim] billing portal created:', lineUserId, stripeCustomerId, portal.url ? 'ok' : 'no-url');
-  await lineClient.replyMessage(replyToken, [{
+  const portalMessage = {
     type: 'imagemap',
     baseUrl: 'https://storage.googleapis.com/furimauto_line/images/member_page',
     altText: '会員限定ページURL含む画像',
     baseSize: { width: 1040, height: 1040 },
     actions: [{ type: 'uri', linkUri: portal.url, area: { x: 0, y: 0, width: 1040, height: 1040 } }],
-  } as never]);
+  } as never;
+
+  // 2 通目「料金を下げて続ける」（TB-5779）。失敗しても会員ページ（解約の入口）は必ず届ける
+  if (env.FURIM_PLAN_DOWN && db) {
+    try {
+      const { memberPagePlanDownMessage } = await import('./plan-down.js');
+      const extra = await memberPagePlanDownMessage(db, env, lineUserId, await getFurimCustomer(db, lineUserId));
+      if (extra) {
+        await lineClient.replyMessage(replyToken, [portalMessage, extra as never]);
+        return;
+      }
+    } catch (err) {
+      console.error('[furim] plan-down message failed, sending member page only:', lineUserId, err);
+      await replyOrPush(lineClient, replyToken, lineUserId, [portalMessage]);
+      return;
+    }
+  }
+  await lineClient.replyMessage(replyToken, [portalMessage]);
 }
 
 async function actionLimitedGift(
