@@ -64,19 +64,19 @@ export function ambassadorGuide(firstPayment: boolean): { benefits: string; howT
 export const REFERRAL_INVITE = {
   altText: 'お友達に送れる、あなた専用の紹介URLです',
   title: 'FurimAutoをお友達に紹介できます',
-  lead: 'メルカリの値下げやコメントに時間を取られているお友達へ、下のボタンから送れます。',
+  lead: 'メルカリの値下げやコメントに時間を取られているお友達へ、紹介文とあなた専用のURLを送れます。\n\nスマホで「お友達に転送する」を押すと、送り先を選ぶ画面が開きます。',
   friendLabel: 'お友達の特典',
-  friendBenefit: '無料お試しが、14日間から3週間に延びます。月額プランの初月は半額です。',
+  friendBenefit: '無料お試しが14日間から3週間に延びます。月額プランの初月は半額です。',
   memberLabel: 'あなたの特典',
-  memberBenefitOnRegister: 'お友達が登録すると、割引クーポンが1枚付きます。500〜5,000円引きで、額はあなたのプランの月額で決まります。付くのは最大10枚です。',
-  memberBenefitFirstPayment: 'お友達が月額プランに入り、初めてお支払いをすると、割引クーポンが1枚付きます。500〜5,000円引きで、額はあなたのプランの月額で決まります。付くのは最大10枚です。',
-  note: 'すでに月額プランをご利用中のお友達は、特典の対象外です。くわしくは、リッチメニューの「アンバサダー制度」をご覧ください。',
+  memberBenefitOnRegister: 'お友達がそのURLから友だち追加すると、クーポンが1枚付きます。1回分の月額料金が500〜5,000円引きになり、額はあなたのプランの月額で決まります。付くのは最大10枚です。',
+  memberBenefitFirstPayment: 'お友達がそのURLから友だち追加し、月額プランの初めてのお支払いをすると、クーポンが1枚付きます。1回分の月額料金が500〜5,000円引きになり、額はあなたのプランの月額で決まります。付くのは最大10枚です。',
+  note: 'すでに月額プランをご利用中のお友達は、特典の対象外です。くわしくはリッチメニューの「アンバサダー制度」をご覧ください。',
   // 紹介URLを作れなかったときの文。本番 D1 の content にも同じ文を入れる（scripts/sql/tb6405-referral-invite-apply.sql）
   fallback: 'FurimAutoをお友達に紹介すると、お友達にもあなたにも特典があります。\n\nあなた専用の紹介URLは、リッチメニューの「アンバサダー制度」から受け取れます。',
 };
 
 /** 紹介が成立したときの通知の下に足す 1 文（同 2 章） */
-export const REFERRAL_NEXT_LINE = 'ほかのお友達にも、同じ紹介URLを送れます。';
+export const REFERRAL_NEXT_LINE = 'ほかのお友達にも、あなた専用の紹介URLを送れます。';
 
 /** 会員が「お友達に転送する」で送る文（TB-5974 の文書 copy 2 章） */
 export function referralShareText(refUrl: string): string {
