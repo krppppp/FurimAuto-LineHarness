@@ -6,20 +6,36 @@ import { jstNow } from '@line-crm/db';
 import { getFurimCustomer, parseJstDateTime } from './customer-store.js';
 import { EXCLUDED_LINE_IDS } from './segments.js';
 
-/** 入れ替えの対象のステップ → 入れ替えた文を送る自動化の回数の上限。ここに無いステップでは何も読まない */
-export const SWAP_STEPS: ReadonlyMap<string, number> = new Map([
+/** 入れ替えの対象のステップ → 入れ替えた文を送る相手（数は自動化の回数の上限）。ここに無いステップでは何も読まない */
+export type SwapRule = number | 'price_dropped';
+export const SWAP_STEPS: ReadonlyMap<string, SwapRule> = new Map<string, SwapRule>([
   // 翌日 13:00（step_order 2）: まだ 0 回の人に値下げを 1 商品だけ試してもらう
   ['4891d8a3-5726-41fa-8849-3fa69ffec0e6', 0], // prod
   ['44057fdf-b2d0-428e-b74f-956d678ba9ca', 0], // dev
   // 8 日後 9:00（step_order 14）: 2 回以下の人に値下げの予約を試してもらう
   ['28b01035-9411-43d9-a0e0-6f02b80b2d22', 2], // prod
   ['b25c7fb1-a56c-4618-8f2d-be70dc4ca747', 2], // dev
+  // お試し残り 2 日 21:00（automation_actions.id。furim/action-swap.ts から呼ぶ）: 値下げを 1 回以上動かした人
+  ['4bab4bd6-f800-48ec-93b2-13daa0d5b46f', 'price_dropped'], // prod
 ]);
 
-export type SwapReason = 'match' | 'no_customer' | 'internal' | 'key_inactive' | 'expired' | 'paid' | 'reserved' | 'used' | 'error' | 'rejected';
+export type SwapReason = 'match' | 'no_customer' | 'internal' | 'key_inactive' | 'expired' | 'paid' | 'reserved' | 'used' | 'not_dropped' | 'error' | 'rejected';
 export type StepSwap = { retryKey: string; content: string | null; recorded: boolean };
 
 type Target = { friendScenarioId: string; stepId: string; friendId: string; lineUserId: string };
+
+/** 値下げを 1 回以上動かした人か。値上げ・商品 0 件・件数の分からない記録は数えない。お試し中・未払いかは closing_daily の発火側が見ている */
+async function judgePriceDropped(db: D1Database, lineUserId: string): Promise<SwapReason> {
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS drops FROM furim_execution_logs
+       WHERE line_user_id = ? AND options GLOB '*_changePrice":[[]"-[1-9]*' AND CAST(total_target_count AS INTEGER) > 0`,
+    )
+    .bind(lineUserId)
+    .first<{ drops: number }>();
+  if (!row) throw new Error('furim_execution_logs の件数が読めない');
+  return row.drops > 0 ? 'match' : 'not_dropped';
+}
 
 /** お試し中で未払い・自動化が maxRuns 回以下・予約の実行なしの人か。ブロックしている人は呼び出し元が先に外している */
 export async function judgeSwap(db: D1Database, lineUserId: string, maxRuns: number, nowMs = Date.now()): Promise<SwapReason> {
@@ -66,8 +82,8 @@ async function retryKeyOf(t: Target): Promise<string> {
 
 /** 対象のステップでなければ null。content が null なら今の通を送る */
 export async function resolveStepSwap(db: D1Database, t: Target): Promise<StepSwap | null> {
-  const maxRuns = SWAP_STEPS.get(t.stepId);
-  if (maxRuns === undefined) return null;
+  const rule = SWAP_STEPS.get(t.stepId);
+  if (rule === undefined) return null;
   const retryKey = await retryKeyOf(t);
   try {
     const row = await db
@@ -77,7 +93,7 @@ export async function resolveStepSwap(db: D1Database, t: Target): Promise<StepSw
     if (row?.enabled !== 1) return { retryKey, content: null, recorded: false };
     if (!isFlexMessageJson(row.message_content)) throw new Error('入れ替える文が Flex の形になっていない');
 
-    const reason = await judgeSwap(db, t.lineUserId, maxRuns);
+    const reason = rule === 'price_dropped' ? await judgePriceDropped(db, t.lineUserId) : await judgeSwap(db, t.lineUserId, rule);
     await db
       .prepare(
         `INSERT INTO furim_step_swap_sends (friend_scenario_id, step_id, friend_id, variant, reason, decided_at)

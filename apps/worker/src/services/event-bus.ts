@@ -36,6 +36,7 @@ import { LineClient } from '@line-crm/line-sdk';
 import type { Message } from '@line-crm/line-sdk';
 import { sendAdConversions } from './ad-conversion.js';
 import { isIgnoredFriend } from '../furim/ignored-friend.js';
+import { runWithActionSwap } from '../furim/action-swap.js';
 
 export interface EventPayload {
   friendId?: string;
@@ -197,12 +198,13 @@ async function processAutomations(
 
       // automation_actions テーブルを優先、なければ旧 actions JSON にフォールバック
       const actionRows = await getAutomationActions(db, automation.id);
-      const actions: Array<{ type: string; params: Record<string, unknown>; conditionJson?: Record<string, unknown> | null; onError?: string; label?: string }> =
+      const actions: Array<{ id?: string; type: string; params: Record<string, unknown>; conditionJson?: Record<string, unknown> | null; onError?: string; label?: string }> =
         actionRows.length > 0
           ? actionRows.map((r: AutomationActionRow) => {
               const params = JSON.parse(r.params) as Record<string, unknown>;
               if (r.template_id && !params.template_id) params.template_id = r.template_id;
               return {
+                id: r.id,
                 type: r.action_type,
                 params,
                 conditionJson: r.condition_json ? (JSON.parse(r.condition_json) as Record<string, unknown>) : null,
@@ -263,7 +265,8 @@ async function processAutomations(
           if (preMark) {
             deliveryRetryKey = await ensureStripeDeliveryPending(db, idemKey, actionKey, deliveryRetryKey ?? crypto.randomUUID());
           }
-          await executeAction(db, action, payload, actionEnv, deliveryRetryKey);
+          // furim: 対象の 1 通だけ、条件に合う人には別の文を送る（furim/action-swap.ts）。それ以外はそのまま実行する
+          await runWithActionSwap(db, action, payload.friendId, deliveryRetryKey, (a, retryKey) => executeAction(db, a, payload, actionEnv, retryKey));
           results.push({ action: action.type, label: action.label, success: true });
           // 成功したアクションのみ記録（失敗は未記録→次の再処理で再実行される）
           if (idemKey && !preMark) await markStripeActionProcessed(db, idemKey, actionKey);
