@@ -166,6 +166,8 @@ export type Env = {
     FURIM_ANNUAL_PREPAY_COUPON_ID?: string;
     FURIM_ANNUAL_PREPAY_DEADLINE?: string;
     FURIM_ANNUAL_TAX_RATE_ID?: string;
+    // 「料金を下げて続ける」（furim/plan-down.ts・TB-5779）。未設定・off = 止まっている／on = 全員／U…,U… = その人だけ
+    FURIM_PLAN_DOWN?: string;
     FIREBASE_DATABASE_URL?: string;
     FIREBASE_DB_SECRET?: string;
     STRIPE_SECRET_KEY?: string;
@@ -1271,6 +1273,14 @@ async function scheduled(
         .catch((err) => console.error('[cron] renewal-unlock error:', err)),
     );
   }
+
+  // お試しが終わった翌日 19:00 に理由を 1 問だけ聞く（TB-6004）。furim_trial_end_survey.enabled が 1 のときだけ動く
+  jobs.push(
+    import('./furim/trial-end-reason.js')
+      .then(({ sendTrialEndQuestions }) => sendTrialEndQuestions(env.DB, defaultLineClient, event.scheduledTime))
+      .then((r) => { if (r.sent || r.rejected || r.failed) console.log('[cron] trial-end-reason', JSON.stringify(r)); })
+      .catch((err) => console.error('[cron] trial-end-reason error:', err)),
+  );
 
   await Promise.allSettled(jobs);
 

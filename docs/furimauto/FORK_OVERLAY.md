@@ -66,3 +66,5 @@
 - TB-1009 (2026-10-05): `index.ts` の 5 分 cron に `runRenewalUnlock`（furim/renewal-unlock.ts・更新 7 日前の全機能開放と案内 3 通）を追加。Env Bindings に FURIM_RENEWAL_UNLOCK / PLAN_BUILDER_LIFF_URL / FURIM_RENEWAL_UNLOCK_EXCLUDE_SUBS（TB-1014）。cron は FURIM_RENEWAL_UNLOCK=on の環境だけ動く。migration 089 と合わせて保持する。
 
 - TB-1727 (2026-10-16): `index.ts`（/r/:ref）/ `routes/liff.ts`（/auth/line・/auth/oauth・/auth/callback・/api/liff/link）/ `client/main.ts` のクリック ID 引き継ぎと `packages/db/src/entry-routes.ts` の保存に yclid（LINEヤフー広告）を追加。migration 091。`getRefTrackingWithClickIds` には入れない（Google/Meta の自動送信の対象外。LINEヤフーへの戻しは D1 から CSV/API で別に行う）。
+
+- TB-5779 (2026-12-24): `routes/webhook.ts` の handleButtonAction / handleFurimAction に渡す env に FURIM_PLAN_DOWN（と FURIM_ANNUAL_PREPAY_COUPON_ID）を追加、`index.ts` の Env Bindings に FURIM_PLAN_DOWN を追加（furim/plan-down.ts・会員ページの 2 通目「料金を下げて続ける」）

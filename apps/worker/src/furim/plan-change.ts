@@ -6,6 +6,7 @@ import {
   buildItemsFromSelection,
   type PlanCheckoutEnv,
 } from '../routes/plan-builder.js';
+import { PLAN_DOWN_SOURCE, isStalePlanDownIntent } from './plan-down.js';
 
 // 失敗通知の宛先（くろさん）。webhook.ts の X口コミ通知と同じ宛先
 const STAFF_LINE_USER_ID = 'U5d35c3e6b2be0a6ec699b2a1de2aba93';
@@ -59,7 +60,14 @@ export async function handlePlanChangeMessage(
       .bind(code, lineUserId)
       .first<{ payload: string; used_at: string | null; created_at: string }>();
     if (!row) throw new Error(`intent not found: ${code}`);
-    if (row.used_at) throw new Error(`intent already used: ${code}`);
+    if (row.used_at) {
+      // 「料金を下げて続ける」の予約ボタンはトークに残るので、2 回押されることがある（TB-5779）
+      if ((JSON.parse(row.payload) as { source?: string }).source === PLAN_DOWN_SOURCE) {
+        await replyOrPush(lineClient, replyToken, lineUserId, [{ type: 'text', text: 'このプラン変更は、すでに受け付けています。' }]);
+        return;
+      }
+      throw new Error(`intent already used: ${code}`);
+    }
 
     const payload = JSON.parse(row.payload) as {
       type?: string;
@@ -73,6 +81,9 @@ export async function handlePlanChangeMessage(
       features: string[];
       multiChannelSites: string[];
       total: number;
+      source?: string;
+      expiresAtMs?: number;
+      fromItems?: string;
     };
     if (payload.type !== 'change') throw new Error(`not a change intent: ${code}`);
     if (!env.STRIPE_SECRET_KEY) throw new Error('STRIPE_SECRET_KEY not configured');
@@ -94,6 +105,16 @@ export async function handlePlanChangeMessage(
     };
     if (sub.status !== 'active') throw new Error(`subscription not active: ${sub.status}`);
     await setStage(db, code, 'stripe_sub');
+
+    if (isStalePlanDownIntent(payload, sub.items)) {
+      // 'manual:' で始まる stage は未反映の見張り（plan-change-watch）が拾わない
+      await setStage(db, code, 'manual:plan_down_expired');
+      await replyOrPush(lineClient, replyToken, lineUserId, [{
+        type: 'text',
+        text: 'この予約ボタンは期限が切れたか、そのあとプランが変わっています。プランは変えていません。お手数ですが、「月額会員ページ」からもう一度お選びください。',
+      }]);
+      return;
+    }
 
     // 現在の全discount（併用割引+付与済みキャンペーンクーポン等）。combo系は付け替え、それ以外は保持する。
     // once（1回限りクーポン）は差額invoiceに食われて価値ゼロで消滅しうるため、

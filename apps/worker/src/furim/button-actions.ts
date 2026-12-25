@@ -9,16 +9,22 @@ import { INVENTORY_PATROL_ALL_SITES } from './feature-flags.js';
 import { applyTicketDelta } from './ticket-ledger.js';
 import { grantTrialPromo, type TrialPromoResult } from './trial-promo.js';
 import { cancellationReasonCodeFromLabel, recordCancellationReason, CANCELLATION_REASON_REPLY_TEXT } from './cancellation-reason.js';
+import { handleTrialEndButton } from './trial-end-reason.js';
 import type { ExtCache } from './ext-auth.js';
 
 export type ButtonActionsEnv = {
   STRIPE_SECRET_KEY?: string;
   FURIM_EXT_CACHE?: ExtCache;
   PLAN_BUILDER_LIFF_URL?: string;
+  // 計測リンク /t/<コード> のドメイン
+  WORKER_PUBLIC_URL?: string;
   // チケット決済 URL 組み立て用（ticket-checkout.ts）。WORKER_NAME で dev/prod を判定
   WORKER_NAME?: string;
   FURIM_TICKET_LIFF_URL?: string;
   FURIM_TICKET_PRICE_IDS?: string;
+  // 「料金を下げて続ける」（plan-down.ts・TB-5779）
+  FURIM_PLAN_DOWN?: string;
+  FURIM_ANNUAL_PREPAY_COUPON_ID?: string;
 };
 
 // プラン診断LIFFは本番/DEVでチャネルが違う。ここにベタ書きするとDEVのURLを
@@ -97,7 +103,14 @@ export async function handleButtonAction(
   db?: D1Database,
 ): Promise<boolean> {
   if (!rawText.includes('【ボタン】')) return false;
+  // お試し終了の翌日に送る「続けなかった理由」の答え（TB-6004）
+  if (db && (await handleTrialEndButton(db, lineClient, lineUserId, replyToken, rawText, { planBuilderUrl: planBuilderUrl(env), workerUrl: env.WORKER_PUBLIC_URL, kv: env.FURIM_EXT_CACHE }))) return true;
   const text = rawText.replace('【ボタン】', '');
+
+  if (db && rawText.startsWith('【ボタン】料金を下げ')) {
+    const { handlePlanDownButton } = await import('./plan-down.js');
+    if (await handlePlanDownButton(db, lineClient, lineUserId, replyToken, rawText.trim(), env)) return true;
+  }
 
   if (text.includes('チケット購入')) {
     const match = text.match(/チケット購入\s*(\d+)/);
