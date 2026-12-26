@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { processKaisetsuDeliveries } from '../services/kaisetsu-delivery.js';
 // @ts-expect-error 型定義の無い mjs
-import { BEFORE, OPERATIONS, TEXT } from '../../../../scripts/closing-price-drop-sql.mjs';
+import { BEFORE, OPERATIONS, TEXT, buildBubble } from '../../../../scripts/closing-price-drop-sql.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 const read = (p: string) => readFileSync(fileURLToPath(new URL(`../../../../packages/db/${p}`, import.meta.url).href), 'utf8');
@@ -216,5 +216,34 @@ describe('止めている間・始め方・戻し方', () => {
     t.sqlite.exec(OPERATIONS.prepare());
     expect(enabled()).toBe(1);
     expect((setup({ ops: ['prepare'] }).sqlite.prepare('SELECT enabled FROM furim_step_swaps').get() as { enabled: number }).enabled).toBe(0);
+  });
+});
+
+describe('確定文（TB-6475）と絵', () => {
+  const FINAL = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../scripts/data/closing-20261226-final.json', import.meta.url).href), 'utf8')) as Record<'day3' | 'day2' | 'swap', string>;
+  type Node = { type: string; text?: string; url?: string; action?: { label: string; uri: string }; contents?: Node[]; header?: Node; body?: Node; footer?: Node };
+  const flat = (n: Node): Node[] => [n, ...[n.header, n.body, n.footer, ...(n.contents ?? [])].filter((x): x is Node => !!x).flatMap(flat)];
+
+  it.each(['day3', 'day2', 'swap'] as const)('%s: 通知・見出し・本文・ボタン・小さい文が、順番も字も確定文と同じ', (k) => {
+    const actual = flat(buildBubble(TEXT[k]) as Node).flatMap((n) => {
+      if (n.type === 'image') return ['（絵）'];
+      if (n.type === 'button') return [`［${n.action!.label}］`];
+      return n.text === undefined ? [] : n.text.split('\n');
+    });
+    const expected = FINAL[k].split('\n').filter((l) => l !== '').map((l) => l.replace(/^（枠）/, '').replace(/^（絵:.*）$/, '（絵）').replace(/^(［.+］) https:.*$/, '$1'));
+    expect([`通知: ${TEXT[k].altText}`, ...actual]).toEqual(expected);
+    const url = FINAL[k].match(/^［.+］ (https:\S+)$/m)?.[1] ?? 'https://liff.line.me/1660804123-ZfTZnrBV';
+    expect(flat(buildBubble(TEXT[k]) as Node).filter((n) => n.action).map((n) => n.action!.uri)).toEqual([url]);
+  });
+
+  it('絵は値下げを動かした人の文にだけ入り、LINE の上限 1024px に収まり、縦横比が元の絵と合う', () => {
+    const jpg = readFileSync(fileURLToPath(new URL('../../../../scripts/data/closing-day2-hero.jpg', import.meta.url).href));
+    let i = 2;
+    while (jpg[i + 1] !== 0xc0 && jpg[i + 1] !== 0xc2) i += 2 + jpg.readUInt16BE(i + 2);
+    const [h, w] = [jpg.readUInt16BE(i + 5), jpg.readUInt16BE(i + 7)];
+    expect(Math.max(w, h)).toBeLessThanOrEqual(1024);
+    expect(TEXT.swap.image.aspectRatio).toBe(`${w}:${h}`);
+    const urls = (k: 'day3' | 'day2' | 'swap') => flat(buildBubble(TEXT[k]) as Node).filter((n) => n.type === 'image').map((n) => n.url);
+    expect([urls('day3'), urls('day2'), urls('swap')]).toEqual([[], [], [TEXT.swap.image.url]]);
   });
 });
