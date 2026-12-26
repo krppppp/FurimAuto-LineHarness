@@ -63,7 +63,7 @@ export function ambassadorGuide(firstPayment: boolean): { benefits: string; howT
 /** 契約直後の LINE のカードの文（TB-6399 の文書 copy 1 章）。memberBenefit は切り替えの前後で変わる */
 export const REFERRAL_INVITE = {
   altText: 'お友達に送れる、あなた専用の紹介URLです',
-  title: 'FurimAutoをお友達に紹介できます',
+  title: 'お友達に紹介できます',
   lead: 'メルカリの値下げやコメントに時間を取られているお友達へ、紹介文とあなた専用のURLを送れます。\n\nスマホで「お友達に転送する」を押すと、送り先を選ぶ画面が開きます。',
   friendLabel: 'お友達の特典',
   friendBenefit: '無料お試しが14日間から3週間に延びます。月額プランの初月は半額です。',

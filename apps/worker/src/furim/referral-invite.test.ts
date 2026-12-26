@@ -200,7 +200,10 @@ describe('紹介成立の LINE', () => {
     const { toAmb } = await run(env);
     expect(toAmb).toHaveLength(1);
     const [card] = toAmb[0].messages;
-    expect(card.contents.body.contents.map((c: any) => c.text)).toEqual([before, undefined, REFERRAL_NEXT_LINE]);
+    const [head, detail, ...added] = card.contents.body.contents;
+    expect(`${head.text}\n\n${detail.text}`).toBe(before);
+    expect([head.weight, detail.weight]).toEqual(['bold', undefined]);
+    expect(added.map((c: any) => c.text)).toEqual([undefined, REFERRAL_NEXT_LINE]);
     expect(card.altText).toBe(before.split('\n')[0]);
     expect(buttonsOf(card)).toEqual({ url: `${prefix}refcode1`, shared: shareText(`${prefix}refcode1`) });
   });

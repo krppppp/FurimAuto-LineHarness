@@ -56,7 +56,7 @@ export function referralInviteCard(refUrl: string, firstPayment: boolean): Messa
   const benefit = (label: string, text: string) => ({
     type: 'box', layout: 'vertical', spacing: 'xs', margin: 'lg',
     contents: [
-      { type: 'text', text: label, weight: 'bold', size: 'sm', color: '#C62828' },
+      { type: 'text', text: label, weight: 'bold', size: 'sm', color: '#1A1A1A' },
       { type: 'text', text, size: 'sm', wrap: true },
     ],
   });
@@ -76,13 +76,15 @@ export function referralInviteCard(refUrl: string, firstPayment: boolean): Messa
   });
 }
 
-/** 紹介成立の LINE のカード。今の通知の文の下に 1 文とボタンを足す */
+/** 紹介成立の LINE のカード。今の通知の文の下に 1 文とボタンを足す。知らせが埋もれないよう、最初の段落だけ太字にする */
 export function referralNextCard(text: string, refUrl: string): Message {
+  const [head, ...rest] = text.trimEnd().split('\n\n');
   return bubble(text.split('\n')[0], {
     body: {
       type: 'box', layout: 'vertical',
       contents: [
-        { type: 'text', text: text.trimEnd(), size: 'sm', wrap: true },
+        { type: 'text', text: head, weight: 'bold', size: 'sm', wrap: true },
+        ...(rest.length ? [{ type: 'text', text: rest.join('\n\n'), size: 'sm', wrap: true, margin: 'lg' }] : []),
         { type: 'separator', margin: 'lg' },
         { type: 'text', text: REFERRAL_NEXT_LINE, size: 'sm', wrap: true, margin: 'lg' },
       ],
