@@ -228,12 +228,20 @@ describe('確定文（TB-6475）と絵', () => {
     const actual = flat(buildBubble(TEXT[k]) as Node).flatMap((n) => {
       if (n.type === 'image') return ['（絵）'];
       if (n.type === 'button') return [`［${n.action!.label}］`];
-      return n.text === undefined ? [] : n.text.split('\n');
+      if (n.text === undefined) return [];
+      return k === 'swap' ? n.text.split('\n') : [n.text.replaceAll('\n', '')];
     });
     const expected = FINAL[k].split('\n').filter((l) => l !== '').map((l) => l.replace(/^（枠）/, '').replace(/^（絵:.*）$/, '（絵）').replace(/^(［.+］) https:.*$/, '$1'));
     expect([`通知: ${TEXT[k].altText}`, ...actual]).toEqual(expected);
     const url = FINAL[k].match(/^［.+］ (https:\S+)$/m)?.[1] ?? 'https://liff.line.me/1660804123-ZfTZnrBV';
     expect(flat(buildBubble(TEXT[k]) as Node).filter((n) => n.action).map((n) => n.action!.uri)).toEqual([url]);
+  });
+
+  it('見出しの改行は、くろさんに見せた画像（TB-6477）と同じ文節の位置だけに入る', () => {
+    const broken = (k: 'day3' | 'day2' | 'swap') => flat(buildBubble(TEXT[k]) as Node).flatMap((n) => (n.text?.includes('\n') ? [n.text.split('\n')] : []));
+    expect(broken('day3')).toEqual([['今夜、値下げを1つ', '予約してみませんか'], ['予約する前に、', '対象を変えてください']]);
+    expect(broken('day2')).toEqual([['値下げの予約は、', '無料期間のうちに', '1商品から試せます']]);
+    expect(broken('swap')).toEqual([['値下げは夜に予約。', '朝は、出品や発送から。']]);
   });
 
   it('絵は値下げを動かした人の文にだけ入り、LINE の上限 1024px に収まり、縦横比が元の絵と合う', () => {
