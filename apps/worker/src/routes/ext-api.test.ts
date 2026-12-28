@@ -236,13 +236,13 @@ describe('POST /api/ext/v1/key-code-set', () => {
   });
 
   it('見つからないがメルカリURLが他の行に登録済み → キーコードが更新されました', async () => {
-    const { db } = makeDb(customerRouter(null, (sql) => (/mercari_url = \?/.test(sql) ? { first: { line_user_id: U2 } } : undefined)));
+    const { db } = makeDb(customerRouter(null, (sql) => (/mercari_url = \?/.test(sql) ? { first: { line_user_id: U2, key_code: 'pb_new' } } : undefined)));
     const res = await call(envWith(db), 'key-code-set', { keyCode: 'old', mercariAccountUrl: 'https://jp.mercari.com/user/profile/9' });
     expect(await res.json()).toMatchObject({ success: false, error: 'キーコードが更新されました' });
   });
 
   it('見つからないが発行履歴に置き換え済みとして残っている → メルカリURLなしでもキーコードが更新されました', async () => {
-    const { db, statements } = makeDb(customerRouter(null, (sql) => (/FROM furim_key_code_history/.test(sql) ? { first: { line_user_id: U2 } } : undefined)));
+    const { db, statements } = makeDb(customerRouter(null, (sql) => (/FROM furim_key_code_history/.test(sql) && /replaced_at IS NOT NULL/.test(sql) ? { first: { line_user_id: U2 } } : undefined)));
     const res = await call(envWith(db), 'key-code-set', { keyCode: 'old' });
     expect(await res.json()).toMatchObject({ success: false, error: 'キーコードが更新されました' });
     const err = statements.find((s) => /INSERT INTO furim_ext_errors/.test(s.sql));

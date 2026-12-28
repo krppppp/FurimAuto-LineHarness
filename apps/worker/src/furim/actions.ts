@@ -4,6 +4,7 @@ import { getSentGiftBatches, setSentGiftBatches } from './firebase-client.js';
 import { recordBotHandlerError } from './bot-routed-message.js';
 import { getFurimCustomer, upsertFurimCustomer, resolveStripeCustomerId, deriveGiftStatus, parseJstDateTime, formatJstDateTime, formatJstIso } from './customer-store.js';
 import type { ExtCache } from './ext-auth.js';
+import { keylessReason, keylessReplyText } from './keyless-customer.js';
 import {
   carouselTemplate,
   ticketOrderTemplate,
@@ -31,6 +32,9 @@ export type FurimActionsEnv = {
 };
 
 const PREFIX = '【リッチメニュー】';
+
+// フォールバックはDEVではなく本番URL（DEVを顧客へ送る事故の防止・2026-08-20）
+const planBuilderUrl = (env: FurimActionsEnv) => env.PLAN_BUILDER_LIFF_URL || 'https://liff.line.me/1660804123-ZfTZnrBV';
 
 // ── 限定特典 定義 ─────────────────────────────────────────────
 
@@ -274,8 +278,7 @@ export async function handleFurimAction(
       case 'プラン確認': {
         // ガイドタブの「プラン診断」ボタンから。
         // 'プラン確認' はガイドタブv2（旧文言）を開いたままのユーザー向けの互換
-        // フォールバックはDEVではなく本番URL（DEVを顧客へ送る事故の防止・2026-08-20）
-        const liffUrl = env.PLAN_BUILDER_LIFF_URL || 'https://liff.line.me/1660804123-ZfTZnrBV';
+        const liffUrl = planBuilderUrl(env);
         await lineClient.replyMessage(replyToken, [
           {
             type: 'text',
@@ -343,8 +346,11 @@ async function actionKeycodeIssue(
   console.log('[furim] keycode from D1:', lineUserId, keyCode ? 'hit' : 'miss');
 
   if (!keyCode) {
-    // 行が無い/空: 友だち追加直後で未生成、または解約でクリア済み。GAS 時代の 401 と同じ案内
-    await replyOrPush(lineClient, replyToken, lineUserId, [{ type: 'text', text: 'まだ準備中なので10秒経ったらもう一回押してください🙇' } as never]);
+    // 解約などで消えた人には待っても出てこないので、続けたいときの行き先を返す（TB-6837）。行が無い・未生成は友だち追加の直後
+    const text = keylessReason(customer, Date.now())
+      ? keylessReplyText(planBuilderUrl(env))
+      : 'まだ準備中なので10秒経ったらもう一回押してください🙇';
+    await replyOrPush(lineClient, replyToken, lineUserId, [{ type: 'text', text } as never]);
     return;
   }
 

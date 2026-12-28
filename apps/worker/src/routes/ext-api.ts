@@ -12,6 +12,7 @@ import {
   recordExtError,
 } from '../furim/ext-auth.js';
 import { findOwnerOfReplacedKeyCode } from '../furim/key-code-history.js';
+import { findKeylessOwnerByOldKeyCode, findOwnerByMercariUrl, keylessReason } from '../furim/keyless-customer.js';
 
 /**
  * Chrome 拡張 → Worker の認証・ログ API（Capsec #245・段階3）。
@@ -106,10 +107,15 @@ mount('key-code-set', async (c, p, client) => {
     return c.json({ success: false, error, errorMessage: keyCodeErrorMessage(error, { currentMercariUrl, mercariAccountUrl: input.mercariAccountUrl }), keyCode: null, expiredDate: null });
   };
 
-  // 旧キーコードのまま（プラン変更で刷新済み）か、単なる無効かを発行履歴（TB-1246）→ メルカリURLの順で見分ける
+  // 旧キーコードのまま（プラン変更で刷新済み）か、解約などでキーコードが無い人か、単なる無効かを、発行履歴（TB-1246）→ メルカリURLの順で見分ける
   const notFound = async () => {
-    const owner = (await findOwnerOfReplacedKeyCode(db, keyCode)) ?? (input.mercariAccountUrl ? await findLineUserIdByMercariUrl(db, input.mercariAccountUrl) : null);
-    if (owner) return fail(KEY_CODE_ERROR.KEY_CODE_RENEWED, null, owner);
+    const replacedOwner = await findOwnerOfReplacedKeyCode(db, keyCode);
+    if (replacedOwner) return fail(KEY_CODE_ERROR.KEY_CODE_RENEWED, null, replacedOwner);
+    const urlOwner = await findOwnerByMercariUrl(db, input.mercariAccountUrl);
+    if (urlOwner?.key_code) return fail(KEY_CODE_ERROR.KEY_CODE_RENEWED, null, urlOwner.line_user_id);
+    const keyless = (await findKeylessOwnerByOldKeyCode(db, keyCode)) ?? urlOwner;
+    const reason = keylessReason(keyless, Date.now());
+    if (keyless && reason) return fail(reason, null, keyless.line_user_id);
     return fail(KEY_CODE_ERROR.NOT_FOUND, null, null);
   };
 
