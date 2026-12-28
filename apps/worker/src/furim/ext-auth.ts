@@ -101,7 +101,10 @@ export const KEY_CODE_ERROR = {
   MERCARI_URL_DUPLICATE: 'メルカリURL重複',
 } as const;
 
-export function keyCodeErrorMessage(error: string, ctx: { currentMercariUrl: string | null; mercariAccountUrl: string | null }): string {
+export function keyCodeErrorMessage(
+  error: string,
+  ctx: { currentMercariUrl: string | null; mercariAccountUrl: string | null; discriminationCode: string | null },
+): string {
   switch (error) {
     case KEY_CODE_ERROR.NOT_FOUND:
       return '入力されたキーコードは登録されていません。公式LINEを確認した上で正しいキーコードをご確認ください。';
@@ -114,6 +117,20 @@ export function keyCodeErrorMessage(error: string, ctx: { currentMercariUrl: str
     case KEY_CODE_ERROR.TRIAL_ENDED:
       return '無料期間は終了しました。継続してご利用希望の場合は有料プランへご登録ください。';
     case KEY_CODE_ERROR.DEVICE_MISMATCH:
+      // 一度通ったブラウザ。本当に 2 台かは記録から分からないので言い切らない（TB-6840）
+      if (ctx.discriminationCode) {
+        return 'このキーコードは、別の端末やブラウザで登録し直された可能性があります。同時に使えるのは、1台のパソコンの1つのブラウザだけです。\n'
+          + '・このブラウザで使う場合：ほかのパソコンやブラウザでも使っているときは、先にそちらの自動化を止めてください。そのあと公式LINEに「キーコードリセット」とだけ送信し、届いたキーコードをこのブラウザのFurimAutoに入力してください。\n'
+          + '・ほかのパソコンやブラウザで使い続ける場合：このブラウザでの操作は必要ありません。';
+      }
+      // 登録済みのメルカリURLが届けば evaluateKeyCodeSet の救済で通る人（TB-6840）。
+      // 再読み込みの案内は、拡張を入れる前から開いていたタブではURLを取れないため
+      if (!ctx.mercariAccountUrl && ctx.currentMercariUrl) {
+        return 'このキーコードは別の端末で既に使用されているか、FurimAutoの入れ直しなどで、このブラウザの登録を確認できませんでした。\n次の順番でお試しください。\n'
+          + '1. いつものメルカリアカウントでログインし、メルカリのページを開く（開いているときは再読み込みする）。\n'
+          + '2. メルカリを開いたまま、FurimAutoのアイコンを押して、もう一度キーコードを入力する。\n'
+          + '同じ表示が出るときは、公式LINEに「キーコードリセット」とだけ送信してください。';
+      }
       return 'このキーコードは別の端末で既に使用されているか、以前の入力時に紐付けが正常に処理できませんでした。\nお手数ですが、\n【キーワード】キーコードリセット\nこちらをカッコ含めて丸っとコピペにてLINEへ一度送信して下さい。';
     case KEY_CODE_ERROR.MERCARI_URL_MISMATCH:
       return '登録されているメルカリアカウントと異なるアカウントからのアクセスです。このキーコードは「' + (ctx.currentMercariUrl ?? '') + '」に紐づけられています。';

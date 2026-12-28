@@ -104,7 +104,7 @@ mount('key-code-set', async (c, p, client) => {
   const fail = async (error: string, currentMercariUrl: string | null, lineUserId: string | null) => {
     await recordExtError(db, { method: 'getKeyCodeSet', error, lineUserId, keyCode, mercariUrl: input.mercariAccountUrl ?? 'URLなし', discriminationCode: input.discriminationCode, client });
     console.log(`[ext-api] key-code-set NG error=${error} keyCode=${keyCode} client=${client}`);
-    return c.json({ success: false, error, errorMessage: keyCodeErrorMessage(error, { currentMercariUrl, mercariAccountUrl: input.mercariAccountUrl }), keyCode: null, expiredDate: null });
+    return c.json({ success: false, error, errorMessage: keyCodeErrorMessage(error, { currentMercariUrl, mercariAccountUrl: input.mercariAccountUrl, discriminationCode: input.discriminationCode }), keyCode: null, expiredDate: null });
   };
 
   // 旧キーコードのまま（プラン変更で刷新済み）か、解約などでキーコードが無い人か、単なる無効かを、発行履歴（TB-1246）→ メルカリURLの順で見分ける
