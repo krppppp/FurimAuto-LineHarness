@@ -29,6 +29,7 @@ import { invalidateExtCache } from '../furim/ext-auth.js';
 const X_REVIEW_STAFF_LINE_USER_ID = 'U5d35c3e6b2be0a6ec699b2a1de2aba93';
 import { handleAIChat, type AIChatEnv } from '../furim/ai-chat.js';
 import { keycodeGuideFor } from '../furim/keycode-guide.js';
+import { withKeycodeNudge } from '../furim/keycode-nudge.js';
 import { getAiMode } from '../furim/firebase-client.js';
 import { withOutgoingLog } from '../utils/message-log.js';
 import { notifyStaffOfIncomingMessage } from '../services/push-notify.js';
@@ -583,13 +584,16 @@ async function handleEvent(
       return;
     }
 
+    // キーコード未受領の人への返事の最後に「キーコードを受け取る」を 1 回だけ付ける（TB-7068）。対象外のボタンでは何も読まない
+    const nudge = withKeycodeNudge(loggingClient, db, friend, incomingText);
+
     // 【ボタン】アクション（TB-765）: Flex・リッチメニューのボタンが送る文。Worker だけで捌き、GAS の有無に依らない。
     // handleButtonAction の分岐に無い語は、AIモード判定より前に exact の auto_reply を引いて返す
     // （AIモード中でもボタンの返事が届くように）。どちらにも無ければ今までどおり「準備中」を返す
     if (incomingText.includes('【ボタン】') && env) {
       const buttonEnv = env;
       await runHandlerSafely('handleButtonAction', loggingClient, userId, 'もう一度ボタンをタップしてください', async () => {
-        const handled = await handleButtonAction(loggingClient, userId, event.replyToken, incomingText, {
+        const handled = await handleButtonAction(nudge.client, userId, event.replyToken, incomingText, {
           STRIPE_SECRET_KEY: buttonEnv.STRIPE_SECRET_KEY,
           FURIM_EXT_CACHE: buttonEnv.FURIM_EXT_CACHE,
           PLAN_BUILDER_LIFF_URL: buttonEnv.PLAN_BUILDER_LIFF_URL,
@@ -613,13 +617,16 @@ async function handleEvent(
 
     // リッチメニュー切り替え: 【リッチメニュー】プレフィックスのメッセージを処理
     if (env) {
-      const richMenuHandled = await handleRichMenuSwitch(db, loggingClient, userId, friend.id, incomingText, event.replyToken, env);
-      if (richMenuHandled) return;
+      const richMenuHandled = await handleRichMenuSwitch(db, nudge.client, userId, friend.id, incomingText, event.replyToken, env);
+      if (richMenuHandled) {
+        await nudge.replyAlone(event.replyToken).catch((err) => console.error('[keycode-nudge] タブへの返事に失敗:', userId, err));
+        return;
+      }
     }
 
     // FurimAutoアクション: キーコード発行・会員ページ等の業務処理
     if (env) {
-      const furimHandled = await runHandlerSafely('handleFurimAction', loggingClient, userId, 'もう一度お試しください', () => handleFurimAction(loggingClient, userId, event.replyToken, incomingText, {
+      const furimHandled = await runHandlerSafely('handleFurimAction', loggingClient, userId, 'もう一度お試しください', () => handleFurimAction(nudge.client, userId, event.replyToken, incomingText, {
         FIREBASE_DATABASE_URL: env.FIREBASE_DATABASE_URL,
         STRIPE_SECRET_KEY: env.STRIPE_SECRET_KEY,
         PLAN_BUILDER_LIFF_URL: env.PLAN_BUILDER_LIFF_URL,
