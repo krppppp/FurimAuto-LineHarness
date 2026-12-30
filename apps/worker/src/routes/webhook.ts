@@ -28,6 +28,7 @@ import { invalidateExtCache } from '../furim/ext-auth.js';
 // X口コミクーポン申請の通知先（くろさん）。申請URLと付与コマンドをpushする
 const X_REVIEW_STAFF_LINE_USER_ID = 'U5d35c3e6b2be0a6ec699b2a1de2aba93';
 import { handleAIChat, type AIChatEnv } from '../furim/ai-chat.js';
+import { keycodeGuideFor } from '../furim/keycode-guide.js';
 import { getAiMode } from '../furim/firebase-client.js';
 import { withOutgoingLog } from '../utils/message-log.js';
 import { notifyStaffOfIncomingMessage } from '../services/push-notify.js';
@@ -776,6 +777,10 @@ async function handleEvent(
       return;
     }
 
+    // 契約中の人が「キーコード」とだけ送ったときは、AI モードかどうかに関係なく、発行とリセットの決まった案内を返す（TB-7052）。
+    // 未読・スタッフ通知・message_received は今までどおり
+    const keycodeGuide = await keycodeGuideFor(db, friend.id, incomingText);
+
     // AIチャットモード
     // exact マッチの auto_replies（Flex・リッチメニューのボタン文言）は AIモード中でも素通りさせ、
     // 下の自動返信チェックで処理する。ai_mode は「AIチャットボットを終了する」を押すまで true の
@@ -793,7 +798,7 @@ async function handleEvent(
           console.error('[webhook] AI チャットの会員判定に失敗（会員として扱う）:', userId, e);
           return undefined;
         });
-        await handleAIChat(loggingClient, userId, event.replyToken, incomingText, { AI: env.AI, FIREBASE_DATABASE_URL: env.FIREBASE_DATABASE_URL, FURIM_EXT_CACHE: env.FURIM_EXT_CACHE, DB: db }, { member });
+        await handleAIChat(loggingClient, userId, event.replyToken, incomingText, { AI: env.AI, FIREBASE_DATABASE_URL: env.FIREBASE_DATABASE_URL, FURIM_EXT_CACHE: env.FURIM_EXT_CACHE, DB: db }, keycodeGuide ? { member, fixedAnswer: keycodeGuide } : { member });
         return;
       }
     }
@@ -912,7 +917,20 @@ async function handleEvent(
 
     let matched = false;
     let replyTokenConsumed = false;
-    for (const rule of autoReplies.results) {
+    if (keycodeGuide) {
+      matched = true;
+      replyTokenConsumed = true;
+      await runHandlerSafely('keycodeGuide', loggingClient, userId, 'もう一度お送りください', async () => {
+        const messages = [{ type: 'text', text: keycodeGuide } as never];
+        try {
+          await loggingClient.replyMessage(event.replyToken, messages);
+        } catch (err) {
+          console.warn('[webhook] キーコードの案内の reply に失敗。push で送り直す:', userId, err);
+          await loggingClient.pushMessage(userId, messages);
+        }
+      }, db);
+    }
+    for (const rule of keycodeGuide ? [] : autoReplies.results) {
       const isMatch =
         rule.match_type === 'exact'
           ? incomingText === rule.keyword

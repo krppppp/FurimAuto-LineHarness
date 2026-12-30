@@ -363,20 +363,38 @@ async function finishChatLog(
   }
 }
 
+/** AI を呼ばずに決まった文を返す。会話の続きで AI が流れを踏まえられるよう、履歴には残す */
+async function fixedReply(queryText: string, answer: string, lineUserId: string, env: AIChatEnv): Promise<GeneratedReply> {
+  try {
+    const history = await getChatHistory(env.FIREBASE_DATABASE_URL, lineUserId);
+    const now = Date.now();
+    await saveChatHistory(env.FIREBASE_DATABASE_URL, lineUserId, [
+      ...history,
+      { role: 'user', text: queryText, ts: now },
+      { role: 'model', text: answer, ts: now },
+    ]);
+  } catch (e) {
+    console.warn('[furim/ai-chat] history save failed:', e);
+  }
+  return { messages: [{ type: 'text', text: answer }], answer, parsed: null, howtoSource: 'fixed', usage: {}, error: null };
+}
+
 export async function handleAIChat(
   lineClient: LineClient,
   lineUserId: string,
   replyToken: string,
   text: string,
   env: AIChatEnv,
-  opts: { member?: boolean } = {},
+  opts: { member?: boolean; fixedAnswer?: string } = {},
 ): Promise<void> {
   console.log('[furim/ai-chat] handling:', lineUserId);
   const startedAt = Date.now();
   const logId = crypto.randomUUID();
   await insertChatLog(env.DB, logId, lineUserId, text);
 
-  const generated = await generateAIResponse(text, lineUserId, env, startedAt, opts.member);
+  const generated = opts.fixedAnswer
+    ? await fixedReply(text, opts.fixedAnswer, lineUserId, env)
+    : await generateAIResponse(text, lineUserId, env, startedAt, opts.member);
   const messages = generated.messages.slice(0, 5) as never[];
 
   // reply トークンは受信から約 1 分で失効する。失効や一時的な失敗で無返信にならないよう、reply が落ちたら push で送り直す
