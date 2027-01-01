@@ -387,6 +387,34 @@ describe('processStripeEvent — 巡回オプション（段階料金）のサ�
     expect(await run(true)).toMatchObject({ planAmount: 13940, planTier: 15000 });
   });
 
+  // 実際の請求と同じ組み合わせ（TB-7163）。割引前・税抜の月額が Stripe の請求の小計と一致すること
+  test.each([
+    { sites: 2, base: [8980, 7980, 1000], subtotal: 20940 },
+    { sites: 4, base: [1000], subtotal: 7940 },
+  ])('$sites サイト: 決済の台帳と会員の月額が請求の小計 $subtotal と一致する', async ({ sites, base, subtotal }) => {
+    const { db, stmt } = makeDb({ id: 'log-1' }, 'U-amc');
+    vi.mocked(getFriendByLineUserId).mockResolvedValue({ id: 'friend-1' } as never);
+    const tiers = [{ up_to: 2, flat_amount: 2980, unit_amount: null }, { up_to: null, flat_amount: null, unit_amount: 1980 }];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({ ok: true, json: async () => (new URL(url).pathname.startsWith('/v1/subscriptions/') ? {
+      current_period_start: 1764547200, current_period_end: 1767225600, metadata: {},
+      items: { data: [
+        ...base.map((unit_amount) => ({ price: { unit_amount, billing_scheme: 'per_unit' }, quantity: 1 })),
+        { price: { id: 'price_amc', unit_amount: null, billing_scheme: 'tiered', tiers }, quantity: sites },
+      ] },
+    } : {}) })));
+    try {
+      await processStripeEvent(db, { ...(env as object), STRIPE_SECRET_KEY: 'sk_test_1' } as never, {
+        id: 'evt_amc', type: 'invoice.payment_succeeded',
+        data: { object: { id: 'in_amc', customer: 'cus_amc', billing_reason: 'subscription_create', subscription: 'sub_amc', subtotal, total_discount_amounts: [{ amount: 3000 }] } as never },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const ledger = stmt.bind.mock.calls.find((c) => c[0] === 'in_amc' && c[1] === 'evt_amc');
+    expect(ledger?.[7]).toBe(subtotal); // INSERT INTO furim_payments の subscription_price
+    expect(stmt.bind.mock.calls.filter((c) => c[0] !== 'in_amc' && c.includes(subtotal))).toHaveLength(1);
+  });
+
   test('段階料金が読めなくても有効期限は失わない', async () => {
     expect((await run(false)).subscriptionEndDateTime).toBeTruthy();
   });

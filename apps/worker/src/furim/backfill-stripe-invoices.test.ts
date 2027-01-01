@@ -161,6 +161,12 @@ describe('invoiceToPaymentValues', () => {
     expect(row).toMatchObject({ subscription_id: 'sub_old', plan_name: 'PBプラン:premium+mRelist', subscription_price: 5000, tax_amount: 45, price_excl_tax: 455, customer_email: null });
   });
 
+  it.each([[2, [8980, 7980, 1000], 20940], [4, [1000], 7940]])('巡回オプション %i サイト: 請求の小計と一致する（TB-7163）', (sites, base, subtotal) => {
+    const tiers = [{ up_to: 2, flat_amount: 2980, unit_amount: null }, { up_to: null, flat_amount: null, unit_amount: 1980 }];
+    const sub: StripeSubscription = { items: { data: [...base.map((unit_amount) => ({ price: { unit_amount }, quantity: 1 })), { price: { id: 'price_amc', unit_amount: null, billing_scheme: 'tiered', tiers }, quantity: sites }] } };
+    expect(invoiceToPaymentValues(inv('in_t', 'cus_a', 1100), sub, U1, NOW)[PAYMENT_COLUMNS.indexOf('subscription_price')]).toBe(subtotal);
+  });
+
   it('巡回オプション（段階料金）も subscription_price に入れる（TB-5815）', () => {
     const tiers = [{ up_to: 2, flat_amount: 2980, unit_amount: null }, { up_to: null, flat_amount: null, unit_amount: 1980 }];
     const sub: StripeSubscription = { items: { data: [{ price: { unit_amount: 8980 }, quantity: 1 }, { price: { id: 'price_amc', unit_amount: null, billing_scheme: 'tiered', tiers }, quantity: 3 }] } };
